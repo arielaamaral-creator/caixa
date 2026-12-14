@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars
+.DS_Store
+
+# Sua configuração pessoal (nome e id do banco): não vai pro GitHub
+wrangler.meu.toml
+migracao-planejamento.sql
