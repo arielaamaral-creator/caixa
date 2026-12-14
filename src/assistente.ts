@@ -12,13 +12,13 @@ export type AssistEnv = {
 // Resumo do mes ja calculado pelo worker (mesma conta da tela).
 export type Resumidor = (mes: string) => Promise<any>;
 
-type Feito = { tipo: "gasto" | "entrada" | "pago" | "apagado"; id?: number; texto: string };
+export type Feito = { tipo: "gasto" | "entrada" | "pago" | "apagado"; id?: number; texto: string };
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DATA = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 const MODELO = "claude-opus-5-5";
 
-function hojeSP(): string {
+export function hojeSP(): string {
   // Data de Sao Paulo (o Worker roda em UTC).
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 }
@@ -43,9 +43,17 @@ Regras:
 - Descrição curta e clara, como num extrato: "Posto", "iFood", "Mercado".
 - Para responder com números, use as ferramentas. Nunca chute número.
 - "Desfaz" ou "apaga o último": use apagar_lancamento com o id que você acabou de lançar.
-- Pix pendente não conta como entrada.`;
+- Pix pendente não conta como entrada.
 
-const FERRAMENTAS: Anthropic.Beta.BetaTool[] = [
+Prints e fotos (comprovante de Pix, nota fiscal, cupom, tela do banco ou da fatura):
+- Leia valor, data, onde foi (estabelecimento ou pessoa) e como foi pago: cartão de crédito (qual), Pix, débito ou boleto, e de qual banco/conta saiu.
+- Antes de lançar, diga em uma frase o que entendeu e pergunte se pode lançar. Ex.: "Vi R$ 52,90 no Posto Shell, dia 12, no débito do PicPay, categoria Transporte. Posso lançar?". Só lance depois que a pessoa confirmar.
+- Se algo não aparecer no print (data, valor), pergunte. Se o print mostrar mais de um gasto, liste e pergunte quais lançar.
+- Se for comprovante de algo recebido (Pix recebido), é entrada, não gasto.
+- Pagamento de fatura de cartão não é gasto novo: avise e não lance.
+- Compra no crédito: use o nome do cartão exatamente como está na lista de cartões. Pix, débito ou boleto: use forma e conta.`;
+
+export const FERRAMENTAS: Anthropic.Beta.BetaTool[] = [
   {
     name: "resumo_mes",
     description: "Números do mês: quanto entrou, saiu, sobra, falta pagar; gastos por categoria; contas fixas e parcelas (pagas ou não, dia de vencimento); dívidas em aberto. Use para qualquer pergunta sobre a situação do mês.",
@@ -82,8 +90,11 @@ const FERRAMENTAS: Anthropic.Beta.BetaTool[] = [
         valor: { type: "number", description: "Em reais, maior que zero" },
         data: { type: "string", description: "AAAA-MM-DD" },
         categoria: { anyOf: [{ type: "string", enum: CATEGORIAS.map((c) => c.id) }, { type: "null" }], description: "null = o app escolhe pela descrição" },
+        cartao: { type: ["string", "null"], description: "Nome do cartão de crédito usado, igual à lista de cartões. null se não foi no crédito ou não se sabe." },
+        forma: { anyOf: [{ type: "string", enum: ["pix", "debito", "boleto"] }, { type: "null" }], description: "Quando não foi no cartão de crédito. null se não se sabe." },
+        conta: { type: ["string", "null"], description: "Banco/conta de onde saiu o dinheiro no Pix, débito ou boleto (ex.: PicPay). null se não se sabe." },
       },
-      required: ["descricao", "valor", "data", "categoria"],
+      required: ["descricao", "valor", "data", "categoria", "cartao", "forma", "conta"],
       additionalProperties: false,
     },
     strict: true,
@@ -134,7 +145,7 @@ const FERRAMENTAS: Anthropic.Beta.BetaTool[] = [
 const brl = (v: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
 const sem = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-async function executar(nome: string, input: any, env: AssistEnv, resumir: Resumidor, feitos: Feito[]): Promise<string> {
+export async function executar(nome: string, input: any, env: AssistEnv, resumir: Resumidor, feitos: Feito[]): Promise<string> {
   if (nome === "resumo_mes") {
     if (!MES.test(input.mes)) return "Mês inválido.";
     const d = await resumir(input.mes);
@@ -171,10 +182,20 @@ async function executar(nome: string, input: any, env: AssistEnv, resumir: Resum
       return `Entrada lançada (id ${id}).`;
     }
     const cat = categoriaValida(input.categoria) ?? categorizar(descricao);
-    const r = await env.DB.prepare("INSERT INTO avulsos (data, grupo, descricao, valor, categoria) VALUES (?, ?, ?, ?, ?)").bind(input.data, grupoDa(cat), descricao, valor, cat).run();
+    let cartaoId: number | null = null, cartaoNome = "";
+    if (input.cartao) {
+      const cs = (await env.DB.prepare("SELECT id, nome FROM cartoes").all<{ id: number; nome: string }>()).results;
+      const k = cs.find((c) => sem(c.nome) === sem(String(input.cartao))) || cs.find((c) => sem(c.nome).includes(sem(String(input.cartao))) || sem(String(input.cartao)).includes(sem(c.nome)));
+      if (!k) return `Não achei o cartão "${input.cartao}". Cartões: ${cs.map((c) => c.nome).join(", ")}. Pergunte qual foi.`;
+      cartaoId = k.id; cartaoNome = k.nome;
+    }
+    const forma = !cartaoId && ["pix", "debito", "boleto"].includes(input.forma) ? input.forma : null;
+    const conta = !cartaoId && input.conta ? String(input.conta).trim().slice(0, 40) : null;
+    const r = await env.DB.prepare("INSERT INTO avulsos (data, grupo, descricao, valor, categoria, cartao_id, forma, conta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(input.data, grupoDa(cat), descricao, valor, cat, cartaoId, forma, conta).run();
     const id = Number(r.meta.last_row_id);
     const nomeCat = CATEGORIAS.find((c) => c.id === cat)!.nome;
-    feitos.push({ tipo: "gasto", id, texto: `Gasto ${descricao} ${brl(valor)} · ${nomeCat}` });
+    const pag = cartaoId ? ` · cartão ${cartaoNome}` : forma ? ` · ${({ pix: "Pix", debito: "Débito", boleto: "Boleto" } as Record<string, string>)[forma]}${conta ? " " + conta : ""}` : "";
+    feitos.push({ tipo: "gasto", id, texto: `Gasto ${descricao} ${brl(valor)} · ${nomeCat}${pag}` });
     return `Gasto lançado (id ${id}) em ${nomeCat}.`;
   }
 
@@ -215,15 +236,20 @@ export async function transcrever(env: AssistEnv, audioB64: string): Promise<str
 
 type Turno = { role: "user" | "assistant"; content: string };
 
-export async function conversar(env: AssistEnv, resumir: Resumidor, historico: Turno[], texto: string): Promise<{ resposta: string; feitos: Feito[] }> {
+export type Imagem = { tipo: "image/jpeg" | "image/png" | "image/webp" | "image/gif"; dados: string };
+
+export async function conversar(env: AssistEnv, resumir: Resumidor, historico: Turno[], texto: string, imagem?: Imagem): Promise<{ resposta: string; feitos: Feito[] }> {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
   const hoje = hojeSP();
   const messages: Anthropic.Beta.BetaMessageParam[] = [
     ...historico.slice(-20).map((t) => ({ role: t.role, content: t.content })),
-    { role: "user", content: texto },
+    { role: "user", content: imagem
+      ? [{ type: "image", source: { type: "base64", media_type: imagem.tipo, data: imagem.dados } }, { type: "text", text: texto || "Leia este print e me diga o que lançar." }]
+      : texto },
   ];
+  const cartoes = (await env.DB.prepare("SELECT nome FROM cartoes ORDER BY nome").all<{ nome: string }>()).results.map((c) => c.nome);
   const feitos: Feito[] = [];
-  const system = `${SISTEMA}\n\nHoje é ${hoje} (mês ${hoje.slice(0, 7)}). Categorias: ${CATEGORIAS.map((c) => `${c.id} = ${c.nome}`).join("; ")}.`;
+  const system = `${SISTEMA}\n\nHoje é ${hoje} (mês ${hoje.slice(0, 7)}). Categorias: ${CATEGORIAS.map((c) => `${c.id} = ${c.nome}`).join("; ")}. Cartões de crédito: ${cartoes.join(", ") || "nenhum"}.`;
 
   for (let volta = 0; volta < 8; volta++) {
     const r = await client.beta.messages.create({

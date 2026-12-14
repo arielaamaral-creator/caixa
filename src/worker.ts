@@ -1,8 +1,11 @@
 import { calcular, parcelaDoMes, restante, mesesEntre, categorizar, categoriaValida, grupoDa, CATEGORIAS, type Avulso, type Custo, type Entrada, type Parcelamento } from "./calc";
 import { pagina, ENTRAR } from "./pagina";
-import { conversar, transcrever } from "./assistente";
+import { mcp } from "./mcp";
+import { conversar, transcrever, hojeSP, type Imagem } from "./assistente";
+import { veredito } from "./veredito";
+import { enviarResumo } from "./email";
 import { sincronizar } from "./pluggy";
-import { extras, apiPlanejar, cartaoOuNulo, competenciaCom, entradaFixaAtiva, type CartaoDias, type EntradaFixa } from "./planejar";
+import { extras, apiPlanejar, catDoCusto, cartaoOuNulo, formaOuNula, contaOuNula, competenciaCom, entradaFixaAtiva, type CartaoDias, type EntradaFixa } from "./planejar";
 import ICONE_192 from "./icones/icone-192.png";
 import ICONE_512 from "./icones/icone-512.png";
 import ICONE_APPLE from "./icones/apple-touch-icon.png";
@@ -41,6 +44,7 @@ const PUBLICOS: Record<string, [BodyInit, string]> = {
 export interface Env {
   DB: D1Database;
   NOME?: string;           // seu nome (wrangler.toml [vars])
+  IA?: string;             // botão do topo: claude, chatgpt, gemini ou nenhuma
   CAIXA_SENHA: string;     // senha para entrar
   SESSAO_SEGREDO: string;  // assina o cookie de sessao
   INGEST_TOKEN?: string;   // opcional: header x-ingest-token para importar extrato (POST /api/importar)
@@ -49,7 +53,50 @@ export interface Env {
   PLUGGY_CLIENT_ID?: string;     // opcional: seu banco via Meu Pluggy (Open Finance)
   PLUGGY_CLIENT_SECRET?: string;
   PLUGGY_ITEM_ID?: string;
+  MCP_SEGREDO?: string;    // opcional: conector da IA em /mcp/<segredo> (o app também cria um em Ajustes)
+  RESEND_API_KEY?: string; // opcional: email do resumo do mês (resend.com)
+  RESEND_DE?: string;      // opcional: remetente, se você tiver domínio no Resend
 }
+
+// Configurações guardadas no banco (tabela config), editáveis em Ajustes.
+async function lerCfg(env: Env, chave: string): Promise<string | null> {
+  const r = await env.DB.prepare("SELECT valor FROM config WHERE chave = ?").bind(chave).first<{ valor: string }>().catch(() => null);
+  return r ? r.valor : null;
+}
+async function gravarCfg(env: Env, chave: string, valor: string | null): Promise<void> {
+  if (valor === null) await env.DB.prepare("DELETE FROM config WHERE chave = ?").bind(chave).run();
+  else await env.DB.prepare("INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor").bind(chave, valor).run();
+}
+const IAS_VALIDAS = ["claude", "chatgpt", "gemini", "interno", "nenhuma"];
+// O segredo criado pelo app (Ajustes) vale no lugar do MCP_SEGREDO do wrangler.
+const segredoConector = async (env: Env) => (await lerCfg(env, "mcp_segredo")) || env.MCP_SEGREDO || null;
+const chaveResend = async (env: Env) => env.RESEND_API_KEY || (await lerCfg(env, "resend_key")) || undefined;
+// Soma delta ao orçamento da categoria a partir do mês (inclusive), mantendo os meses seguintes coerentes.
+async function moverOrcamento(env: Env, cat: string, desde: string, delta: number) {
+  const atual = await env.DB.prepare("SELECT valor FROM orcamento WHERE categoria = ? AND mes <= ? ORDER BY mes DESC LIMIT 1").bind(cat, desde).first<{ valor: number }>();
+  const temDepois = await env.DB.prepare("SELECT 1 AS x FROM orcamento WHERE categoria = ? AND mes > ? LIMIT 1").bind(cat, desde).first();
+  if (!atual && !temDepois) return; // categoria sem orçamento: nada a mover
+  await env.DB.prepare("INSERT OR IGNORE INTO orcamento (mes, categoria, valor) VALUES (?, ?, ?)").bind(desde, cat, atual ? atual.valor : 0).run();
+  await env.DB.prepare("UPDATE orcamento SET valor = MAX(0, ROUND(valor + ?, 2)) WHERE categoria = ? AND mes >= ?").bind(delta, cat, desde).run();
+}
+const mesSeguinte = (m: string) => { const [y, n] = m.split("-").map(Number); return n === 12 ? `${y + 1}-01` : `${y}-${String(n + 1).padStart(2, "0")}`; };
+// Para cada período da conta que mudou de categoria, tira o valor da antiga e põe na nova (do mês atual em diante).
+async function orcamentoSegue(env: Env, antes: Custo[], depois: Custo[]) {
+  const agora = hojeSP().slice(0, 7);
+  for (const a of antes) {
+    const d = depois.find((x) => x.id === a.id);
+    if (!d) continue;
+    const de = catDoCusto(a), para = catDoCusto(d);
+    if (de === para) continue;
+    const ini = [a.inicio || agora, agora].sort()[1];
+    if (a.fim && a.fim < ini) continue;
+    const v = Number(d.valor) || 0;
+    await moverOrcamento(env, de, ini, -v);
+    await moverOrcamento(env, para, ini, v);
+    if (a.fim) { const fimMais = mesSeguinte(a.fim); await moverOrcamento(env, de, fimMais, v); await moverOrcamento(env, para, fimMais, -v); }
+  }
+}
+const mesAnterior = (m: string) => { const [y, mm] = m.split("-").map(Number); const d = new Date(Date.UTC(y, mm - 2, 1)); return d.toISOString().slice(0, 7); };
 
 const MES = /^\d{4}-(0[1-9]|1[0-2])$/;
 const DATA = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
@@ -136,8 +183,14 @@ async function resumo(env: Env, mes: string) {
     .map((x) => ({ ...x, pago: pagasDe(x.id).some((k) => k.mes === mes) }));
   // Lista de dividas: quantas parcelas ja foram marcadas pagas e quanto falta.
   const dividas = parcs.results.map((p) => {
-    const pagas = pagasDe(p.id).filter((k) => p.inicio && mesesEntre(p.inicio, k.mes) >= 0 && mesesEntre(p.inicio, k.mes) < p.parcelas).length;
-    return { ...p, pagas, falta: restante(p, pagas) };
+    const marcadas = pagasDe(p.id).filter((k) => p.inicio && mesesEntre(p.inicio, k.mes) >= 0 && mesesEntre(p.inicio, k.mes) < p.parcelas);
+    // Mês passado ou atual: conta o que foi marcado até aquele mês. Mês futuro: supõe pagas as parcelas dos meses ANTERIORES (a do mês ainda está por pagar).
+    const ateMes = marcadas.filter((k) => k.mes <= mes).length;
+    const previstas = p.inicio ? Math.min(Math.max(mesesEntre(p.inicio, mes), 0), p.parcelas) : 0;
+    const futuro = mes > hojeSP().slice(0, 7);
+    const pagas = futuro ? Math.max(marcadas.length, previstas) : ateMes;
+    const nMes = p.inicio ? mesesEntre(p.inicio, mes) + 1 : 0; // número da parcela que cai neste mês
+    return { ...p, pagas, nMes, previsto: futuro && pagas > marcadas.length, falta: restante(p, pagas) };
   });
   // Sem categoria escolhida, a categoria sai da descricao (regra melhora = vale pro passado).
   const listaAvulsos = avulsos.results.map((a) => ({ ...a, categoria: categoriaValida(a.categoria) ?? categorizar(a.descricao, a.grupo) }));
@@ -166,7 +219,8 @@ async function resumo(env: Env, mes: string) {
   const avAberto = listaAvulsos.filter((a) => a.cartao_id && faturaAberta.has(a.cartao_id)).reduce((t, a) => t + a.valor, 0);
   caixa.pago -= avAberto;
   caixa.aPagar += avAberto;
-  return { mes, caixa, banco, categorias: CATEGORIAS, custos: listaCustos, custosTodos, avulsos: listaAvulsos, entradas: entradas.results, entradasFixas: fixasMes, entradasFixasTodas: fixasEnt.results, aReceber, historico, parcelas: parcelasMes, dividas, ...plano };
+  const saida = { mes, caixa, banco, categorias: CATEGORIAS, custos: listaCustos, custosTodos, avulsos: listaAvulsos, gastosDoDia: avulsosJanela.results.filter((a) => a.data.startsWith(mes)), entradas: entradas.results, entradasFixas: fixasMes, entradasFixasTodas: fixasEnt.results, aReceber, historico, parcelas: parcelasMes, dividas, ...plano };
+  return { ...saida, veredito: veredito(saida, mes === hojeSP().slice(0, 7)) };
 }
 
 async function corpo(req: Request): Promise<Record<string, unknown>> {
@@ -183,12 +237,66 @@ function validarCusto(b: Record<string, unknown>) {
   const inicio = typeof b.inicio === "string" && MES.test(b.inicio) ? b.inicio : null;
   const fim = typeof b.fim === "string" && MES.test(b.fim) ? b.fim : null;
   const categoria = categoriaValida(b.categoria);
-  return { grupo, item, valor, dia, inicio, fim, categoria, cartao_id: cartaoOuNulo(b.cartao_id) };
+  const cartao_id = cartaoOuNulo(b.cartao_id);
+  return { grupo, item, valor, dia, inicio, fim, categoria, cartao_id, forma: formaOuNula(b.forma, cartao_id), conta: contaOuNula(b.conta, cartao_id) };
 }
 
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
   const p = url.pathname;
   const metodo = req.method;
+
+  // Ajustes: IA do botão, conector e email do resumo.
+  if (p === "/api/ajustes" && metodo === "GET") {
+    await gravarCfg(env, "origem", url.origin); // o email do dia 1º usa para o link
+    const seg = await segredoConector(env);
+    return json({
+      ia: (await lerCfg(env, "ia")) || env.IA || "claude",
+      email: await lerCfg(env, "email_resumo"),
+      resend: !!(await chaveResend(env)),
+      interno: !!env.ANTHROPIC_API_KEY,
+      conversa: await lerCfg(env, "ia_conversa"),
+      conector: seg ? `${url.origin}/mcp/${seg}` : null,
+    });
+  }
+  if (p === "/api/ajustes" && metodo === "POST") {
+    const b = await corpo(req);
+    if (b.ia !== undefined) {
+      if (!IAS_VALIDAS.includes(String(b.ia))) return erro("IA inválida.");
+      await gravarCfg(env, "ia", String(b.ia));
+    }
+    if (b.conversa !== undefined) {
+      const c = String(b.conversa || "").trim();
+      // Só links de conversa das IAs (nada de outros sites no botão).
+      if (c && !/^https:\/\/(claude\.ai\/(chat|project)\/[\w-]+|chatgpt\.com\/(c|g)\/[\w-]+|gemini\.google\.com\/app\/[\w-]+)/.test(c)) return erro("Cole o link de uma conversa do Claude, ChatGPT ou Gemini (ex.: https://claude.ai/chat/...).");
+      await gravarCfg(env, "ia_conversa", c.slice(0, 300) || null);
+    }
+    if (b.resend !== undefined) {
+      const k = String(b.resend || "").trim();
+      if (k && !/^re_[A-Za-z0-9_]{10,}$/.test(k)) return erro("Essa chave não parece do Resend (começa com re_).");
+      await gravarCfg(env, "resend_key", k || null);
+    }
+    if (b.email !== undefined) {
+      const e = String(b.email || "").trim().slice(0, 120);
+      if (e && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) return erro("Esse email não parece certo.");
+      await gravarCfg(env, "email_resumo", e || null);
+    }
+    return json({ ok: true });
+  }
+  if (p === "/api/conector/novo" && metodo === "POST") {
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    const seg = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    await gravarCfg(env, "mcp_segredo", seg);
+    return json({ conector: `${url.origin}/mcp/${seg}` });
+  }
+  if (p === "/api/resumo-email/teste" && metodo === "POST") {
+    const para = await lerCfg(env, "email_resumo");
+    if (!para) return erro("Salve o seu email primeiro.");
+    const chave = await chaveResend(env);
+    if (!chave) return erro("Falta colar a chave do Resend.");
+    const m = mesAnterior(hojeSP().slice(0, 7));
+    try { await enviarResumo({ ...env, RESEND_API_KEY: chave }, para, await resumo(env, m), `${url.origin}/#fechamento`); } catch (e) { return erro((e as Error).message); }
+    return json({ ok: true });
+  }
 
   if (p === "/api/resumo" && metodo === "GET") {
     const mes = url.searchParams.get("mes") || "";
@@ -203,9 +311,15 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const c = validarCusto(b);
     if (!c) return erro("Preencha nome, grupo e um valor válido. Dia de vencimento vai de 1 a 31.");
     if (b.id) {
-      await env.DB.prepare("UPDATE custos SET grupo = ?, item = ?, valor = ?, dia = ?, inicio = ?, fim = ?, categoria = ?, cartao_id = ?, exemplo = 0 WHERE id = ?").bind(c.grupo, c.item, c.valor, c.dia, c.inicio, c.fim, c.categoria, c.cartao_id, Number(b.id)).run();
+      const mesmos = "SELECT * FROM custos WHERE id = ? OR lower(item) = (SELECT lower(item) FROM custos WHERE id = ?) OR lower(item) = lower(?)";
+      const antes = (await env.DB.prepare(mesmos).bind(Number(b.id), Number(b.id), c.item).all<Custo>()).results;
+      await env.DB.prepare("UPDATE custos SET grupo = ?, item = ?, valor = ?, dia = ?, inicio = ?, fim = ?, categoria = ?, cartao_id = ?, forma = ?, conta = ?, exemplo = 0 WHERE id = ?").bind(c.grupo, c.item, c.valor, c.dia, c.inicio, c.fim, c.categoria, c.cartao_id, c.forma, c.conta, Number(b.id)).run();
+      // Mesma conta em outros períodos (ex.: mudou o pagamento a partir de um mês): grupo e categoria andam juntos.
+      await env.DB.prepare("UPDATE custos SET grupo = ?, categoria = ? WHERE id <> ? AND lower(item) = lower(?)").bind(c.grupo, c.categoria, Number(b.id), c.item).run();
+      const depois = (await env.DB.prepare(mesmos).bind(Number(b.id), Number(b.id), c.item).all<Custo>()).results;
+      await orcamentoSegue(env, antes, depois);
     } else {
-      await env.DB.prepare("INSERT INTO custos (grupo, item, valor, dia, inicio, fim, categoria, cartao_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(c.grupo, c.item, c.valor, c.dia, c.inicio, c.fim, c.categoria, c.cartao_id).run();
+      await env.DB.prepare("INSERT INTO custos (grupo, item, valor, dia, inicio, fim, categoria, cartao_id, forma, conta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(c.grupo, c.item, c.valor, c.dia, c.inicio, c.fim, c.categoria, c.cartao_id, c.forma, c.conta).run();
     }
     return json({ ok: true });
   }
@@ -253,12 +367,15 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (dia !== null && (!Number.isInteger(dia) || dia < 1 || dia > 31)) return erro("Dia de vencimento vai de 1 a 31.");
     const categoria = categoriaValida(b.categoria);
     const cartao = cartaoOuNulo(b.cartao_id);
+    const forma = formaOuNula(b.forma, cartao);
+    const conta = contaOuNula(b.conta, cartao);
+    const dataCompra = typeof b.data_compra === "string" && DATA.test(b.data_compra) ? b.data_compra : null;
     if (b.id) {
-      await env.DB.prepare("UPDATE parcelamentos SET descricao = ?, valor_parcela = ?, valor_primeira = ?, parcelas = ?, inicio = ?, dia = ?, nota = ?, categoria = ?, cartao_id = ? WHERE id = ?")
-        .bind(descricao, valor, primeira, parcelas, inicio, dia, nota, categoria, cartao, Number(b.id)).run();
+      await env.DB.prepare("UPDATE parcelamentos SET descricao = ?, valor_parcela = ?, valor_primeira = ?, parcelas = ?, inicio = ?, dia = ?, nota = ?, categoria = ?, cartao_id = ?, forma = ?, conta = ?, data_compra = ? WHERE id = ?")
+        .bind(descricao, valor, primeira, parcelas, inicio, dia, nota, categoria, cartao, forma, conta, dataCompra, Number(b.id)).run();
     } else {
-      await env.DB.prepare("INSERT INTO parcelamentos (descricao, valor_parcela, valor_primeira, parcelas, inicio, dia, nota, categoria, cartao_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-        .bind(descricao, valor, primeira, parcelas, inicio, dia, nota, categoria, cartao).run();
+      await env.DB.prepare("INSERT INTO parcelamentos (descricao, valor_parcela, valor_primeira, parcelas, inicio, dia, nota, categoria, cartao_id, forma, conta, data_compra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(descricao, valor, primeira, parcelas, inicio, dia, nota, categoria, cartao, forma, conta, dataCompra).run();
     }
     return json({ ok: true });
   }
@@ -289,8 +406,11 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (!descricao || !DATA.test(String(b.data)) || !Number.isFinite(valor) || valor <= 0 || valor > 1e7) {
       return erro("Preencha data, descrição e um valor maior que zero.");
     }
-    const cat = categoriaValida(b.categoria) ?? categorizar(descricao, String(b.grupo || ""));
-    await env.DB.prepare("INSERT INTO avulsos (data, grupo, descricao, valor, categoria, cartao_id) VALUES (?, ?, ?, ?, ?, ?)").bind(String(b.data), grupoDa(cat), descricao, valor, cat, cartaoOuNulo(b.cartao_id)).run();
+    // Sem categoria escolhida: usa a que você já deu antes para o mesmo nome; senão, adivinha.
+    const jaUsada = categoriaValida(b.categoria) ? null : await env.DB.prepare("SELECT categoria FROM avulsos WHERE lower(trim(descricao)) = lower(?) AND categoria IS NOT NULL ORDER BY id DESC LIMIT 1").bind(descricao).first<{ categoria: string }>();
+    const cat = categoriaValida(b.categoria) ?? categoriaValida(jaUsada?.categoria) ?? categorizar(descricao, String(b.grupo || ""));
+    const cartaoAv = cartaoOuNulo(b.cartao_id);
+    await env.DB.prepare("INSERT INTO avulsos (data, grupo, descricao, valor, categoria, cartao_id, forma, conta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").bind(String(b.data), grupoDa(cat), descricao, valor, cat, cartaoAv, formaOuNula(b.forma, cartaoAv), contaOuNula(b.conta, cartaoAv)).run();
     return json({ ok: true });
   }
 
@@ -299,7 +419,8 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (catAvulso && metodo === "PUT") {
     const cat = categoriaValida((await corpo(req)).categoria);
     if (!cat) return erro("Categoria inválida.");
-    await env.DB.prepare("UPDATE avulsos SET categoria = ?, grupo = ? WHERE id = ?").bind(cat, grupoDa(cat), Number(catAvulso[1])).run();
+    // Troca em todos os gastos com o mesmo nome, de qualquer mês.
+    await env.DB.prepare("UPDATE avulsos SET categoria = ?, grupo = ? WHERE id = ? OR lower(trim(descricao)) = (SELECT lower(trim(descricao)) FROM avulsos WHERE id = ?)").bind(cat, grupoDa(cat), Number(catAvulso[1]), Number(catAvulso[1])).run();
     return json({ ok: true });
   }
 
@@ -373,9 +494,16 @@ async function assistente(req: Request, env: Env): Promise<Response> {
     try { ouvido = texto = await transcrever(env, b.audio); } catch { return erro("Não consegui ouvir o áudio. Tente de novo."); }
     if (!texto) return erro("Não entendi o áudio. Tente de novo, mais perto do microfone.");
   }
-  if (!texto) return erro("Fale ou escreva alguma coisa.");
+  let imagem: Imagem | undefined;
+  const im = b.imagem as { tipo?: unknown; dados?: unknown } | undefined;
+  if (im && typeof im.dados === "string" && im.dados) {
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(String(im.tipo))) return erro("Formato de imagem não aceito. Use JPG ou PNG.");
+    if (im.dados.length > 7_000_000) return erro("Imagem muito grande.");
+    imagem = { tipo: im.tipo as Imagem["tipo"], dados: im.dados };
+  }
+  if (!texto && !imagem) return erro("Fale ou escreva alguma coisa.");
   try {
-    const r = await conversar(env, (mes) => resumo(env, mes), historico, texto);
+    const r = await conversar(env, (mes) => resumo(env, mes), historico, texto, imagem);
     return json({ ouvido, ...r });
   } catch (e) {
     console.error("assistente", e);
@@ -406,6 +534,13 @@ export default {
       return assistente(req, env);
     }
 
+    // Conector do Claude: o segredo no endereço faz o papel da senha.
+    if (url.pathname.startsWith("/mcp/")) {
+      const seg = url.pathname.slice(5);
+      const segredo = await segredoConector(env);
+      if (!segredo || segredo.length < 24 || !(await igual(seg, segredo))) return new Response("Não encontrado", { status: 404 });
+      return mcp(req, env, (mes) => resumo(env, mes));
+    }
     if (url.pathname === "/entrar") {
       if (req.method === "POST") {
         const form = await req.formData();
@@ -431,12 +566,28 @@ export default {
     }
 
     if (url.pathname.startsWith("/api/")) return api(req, env, url);
-    if (url.pathname === "/" || url.pathname === "/index.html") return html(pagina(env.NOME));
+    if (url.pathname === "/" || url.pathname === "/index.html") return html(pagina(env.NOME, (await lerCfg(env, "ia")) || env.IA, await lerCfg(env, "ia_conversa")));
     return erro("Não encontrado.", 404);
   },
 
   // Cron (wrangler.toml): puxa as transacoes novas do banco.
-  async scheduled(_evento: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
+  async scheduled(evento: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil(sincronizar(env));
+    // Dia 1º, na rodada das 8h de Brasília: manda o resumo do mês que passou (uma vez só).
+    const hoje = hojeSP();
+    if (evento.cron === "0 11 * * *" && hoje.endsWith("-01")) {
+      ctx.waitUntil((async () => {
+        const chave = await chaveResend(env);
+        if (!chave) return;
+        const para = await lerCfg(env, "email_resumo");
+        const m = mesAnterior(hoje.slice(0, 7));
+        if (!para || (await lerCfg(env, "email_enviado")) === m) return;
+        const origem = (await lerCfg(env, "origem")) || "";
+        try {
+          await enviarResumo({ ...env, RESEND_API_KEY: chave }, para, await resumo(env, m), `${origem}/#fechamento`);
+          await gravarCfg(env, "email_enviado", m);
+        } catch (e) { console.error("email do resumo", e); }
+      })());
+    }
   },
 };

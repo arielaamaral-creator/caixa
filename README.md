@@ -17,7 +17,7 @@ e só você entra (tem senha).
 - **Categorias:** o app adivinha a categoria pela descrição (iFood vira "Delivery e comer fora", Uber vira "Transporte"). Dá pra trocar.
 - **Dívidas e parcelamentos:** um quadradinho por parcela (pago ou não), quanto falta e quando termina.
 - **Fechamento:** quanto foi trabalho, quanto foi custo de vida, onde dava pra economizar e os gastos "formiguinha".
-- **Assistente de voz (opcional):** você fala "gastei 80 no posto" e ele lança. Pergunta "quanto sobrou esse mês?" e ele responde.
+- **Sua IA lança por você (opcional):** conecte o Caixa ao Claude (ou outra IA) e mande um print do comprovante ou escreva "gastei 80 no posto". Ela lê, confirma e lança. Um botão no topo do app abre a sua IA.
 - **Banco automático (opcional):** puxa as transações da sua conta via Open Finance (Meu Pluggy, grátis pra uso pessoal).
 - Tema claro e escuro.
 
@@ -190,22 +190,43 @@ automaticamente pela descrição; dá pra trocar uma por uma depois.
 
 ## Extras (opcionais)
 
-### Assistente de voz
+### Conectar sua IA (Claude, ChatGPT…)
 
-Usa o Claude (da Anthropic) pra conversar e o Workers AI da Cloudflare pra entender o áudio.
+O Caixa tem um **conector** (MCP): a sua IA passa a enxergar o app e consegue lançar gastos e entradas,
+marcar contas pagas e responder com os seus números. Dá pra mandar o **print de um comprovante** que ela
+lê valor, data, onde foi e como foi pago, confirma com você e lança. Usa a assinatura que você já tem
+(não precisa de chave paga).
 
-1. Crie uma chave em https://console.anthropic.com (é pago por uso, precisa colocar crédito).
-2. Grave no app:
+Tudo pelo próprio app, em **Ajustes → Sua IA**:
+
+1. Escolha a IA do botão de cima (Claude, ChatGPT, Gemini, assistente interno ou nenhuma). O botão muda na hora.
+2. Toque em **Criar endereço do conector** e depois em **Copiar**.
+3. Toque em **Abrir no Claude** (ou no ChatGPT) e adicione um conector personalizado com esse endereço.
+   No ChatGPT, isso fica no modo desenvolvedor e depende do plano. O Gemini ainda não aceita conectores.
+
+O endereço funciona como senha: quem tiver o link mexe no seu Caixa. Se vazar, toque em **Trocar endereço**
+e adicione o novo na sua IA.
+
+### Resumo do mês por email
+
+No dia 1º, às 8h, o Caixa manda pro seu email o resumo do mês que passou (o mesmo da tela, com elogio
+ou puxão de orelha). Usa o [Resend](https://resend.com), grátis até 3.000 emails por mês.
+
+Em **Ajustes → Resumo por email**: coloque o seu email e salve, crie uma conta no Resend com esse mesmo
+email, gere uma API Key e cole em **Chave do Resend**. Use **Mandar um teste agora** pra conferir.
+Sem domínio próprio, o Resend só entrega no email dono da conta (ótimo pra uso pessoal).
+
+### Assistente de dentro do app (alternativa paga)
+
+Se preferir um assistente dentro do próprio Caixa (com voz), use `IA = "interno"` e uma chave da Anthropic
+(paga por uso, precisa colocar crédito em https://console.anthropic.com):
 
 ```bash
 npx wrangler secret put ANTHROPIC_API_KEY
 ```
 
-Pronto: o botão **Assistente** começa a funcionar. Ele lança gastos e entradas, marca contas como pagas
-e responde dúvidas com os números do app. Cada lançamento tem **Desfazer**.
-
-O modelo fica no começo de `src/assistente.ts` (`const MODELO = ...`). O padrão é o mais capaz; se quiser gastar menos,
-troque por um modelo menor da Anthropic e rode `npx wrangler deploy` de novo.
+Ele lança gastos (também por print), entradas, marca contas como pagas e responde dúvidas. Cada lançamento
+tem **Desfazer**. O modelo fica no começo de `src/assistente.ts` (`const MODELO = ...`); um modelo menor gasta menos.
 
 ### Banco automático (Open Finance, via Meu Pluggy)
 
@@ -292,12 +313,15 @@ Abra http://localhost:8787 e entre com a senha `local`. Esse banco local é sepa
 - `src/app.html`: a tela inteira, num arquivo só (HTML, CSS e JavaScript, sem framework).
 - `src/calc.ts`: a conta do mês, parcelas e categorias.
 - `src/planejar.ts`: cartões e faturas, orçamento (com o ajuste automático), reserva, metas e salários fixos.
-- `src/assistente.ts`: o assistente de voz.
+- `src/assistente.ts`: as ferramentas da IA e o assistente de dentro do app.
+- `src/mcp.ts`: o conector para a sua IA (Claude, ChatGPT).
+- `src/veredito.ts`: o resumo do mês em linguagem informal.
+- `src/email.ts`: o email do resumo (Resend).
 - `src/pluggy.ts`: a sincronização com o banco.
 - `schema.sql`: as tabelas do banco (Cloudflare D1, que é SQLite).
 
-O plano grátis da Cloudflare dá e sobra pra uso pessoal. O assistente de voz é a única parte que custa
-(os créditos da Anthropic).
+O plano grátis da Cloudflare dá e sobra pra uso pessoal. Só o assistente de dentro do app custa
+(os créditos da Anthropic); o conector usa a assinatura que você já tem na sua IA.
 
 ## Segurança
 

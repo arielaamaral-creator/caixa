@@ -10,7 +10,7 @@ export type Entrada = { id: number; data: string; descricao: string; valor: numb
 export type Parcelamento = {
   id: number; descricao: string; valor_parcela: number; valor_primeira: number | null;
   parcelas: number; inicio: string | null; dia: number | null; nota: string | null;
-  categoria?: string | null; cartao_id?: number | null;
+  categoria?: string | null; cartao_id?: number | null; data_compra?: string | null;
 };
 export type ParcelaMes = { id: number; descricao: string; valor: number; n: number; parcelas: number; dia: number | null; pago?: boolean };
 

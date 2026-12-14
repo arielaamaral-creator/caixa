@@ -11,7 +11,9 @@ CREATE TABLE IF NOT EXISTS custos (
   inicio TEXT,                  -- AAAA-MM: só conta a partir deste mês (NULL = sempre)
   fim TEXT,                     -- AAAA-MM: último mês (NULL = sem fim)
   categoria TEXT,               -- NULL = sai do nome
-  cartao_id INTEGER             -- pago no cartão (NULL = Pix, débito, boleto)
+  cartao_id INTEGER,            -- pago no cartão (NULL = Pix, débito, boleto)
+  forma TEXT,                   -- sem cartão: boleto, pix ou debito
+  conta TEXT                    -- de qual conta saiu (ex.: PicPay)
 );
 
 -- Conta fixa marcada como paga num mês.
@@ -30,7 +32,9 @@ CREATE TABLE IF NOT EXISTS avulsos (
   valor REAL NOT NULL,
   categoria TEXT,               -- NULL = sai da descrição (src/calc.ts categorizar)
   externo TEXT,                 -- id da transação no banco (Pluggy): evita lançar duas vezes
-  cartao_id INTEGER
+  cartao_id INTEGER,
+  forma TEXT,                   -- sem cartão: boleto, pix ou debito
+  conta TEXT                    -- de qual conta saiu (ex.: PicPay)
 );
 
 -- Dinheiro que entrou.
@@ -57,7 +61,10 @@ CREATE TABLE IF NOT EXISTS parcelamentos (
   dia INTEGER,
   nota TEXT,
   categoria TEXT,
-  cartao_id INTEGER
+  cartao_id INTEGER,
+  forma TEXT,                   -- sem cartão: boleto, pix ou debito
+  conta TEXT,                   -- de qual conta saiu (ex.: PicPay)
+  data_compra TEXT              -- dia da compra (AAAA-MM-DD), opcional
 );
 
 -- Parcela marcada como paga num mês.
@@ -112,9 +119,13 @@ CREATE TABLE IF NOT EXISTS metas (
 CREATE TABLE IF NOT EXISTS reservas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   data TEXT NOT NULL,
-  local TEXT NOT NULL,
+  local TEXT NOT NULL,           -- texto que aparece na lista (ex.: "Cofrinho · PicPay")
   valor REAL NOT NULL,
-  meta_id INTEGER
+  meta_id INTEGER,
+  tipo TEXT,                     -- cofrinho, poupanca, investimento, conta, outro
+  banco TEXT,                    -- ex.: PicPay
+  aplicacao TEXT,                -- ex.: Tesouro Selic (opcional)
+  rendimento INTEGER NOT NULL DEFAULT 0  -- 1 = rendeu (CDI etc.), não é dinheiro tirado do mês
 );
 
 -- Lista de metas do mês (de marcar).

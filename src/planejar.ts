@@ -5,7 +5,8 @@ import { CATEGORIAS, categoriaValida, categorizar, parcelaDoMes, type Avulso, ty
 type Db = { DB: D1Database };
 type ParcMes = { id: number; descricao: string; valor: number; n: number; parcelas: number; dia: number | null; pago?: boolean };
 type Cartao = { id: number; nome: string; fechamento: number | null; vencimento: number | null; cor: string | null; cor_texto: string | null };
-type Reserva = { id: number; data: string; local: string; valor: number; meta_id: number | null };
+type Reserva = { id: number; data: string; local: string; valor: number; meta_id: number | null; tipo: string | null; banco: string | null; aplicacao: string | null; rendimento: number };
+export const TIPOS_RESERVA: Record<string, string> = { cofrinho: "Cofrinho", poupanca: "Poupança", investimento: "Investimento", conta: "Conta", outro: "Outro" };
 type Meta = { id: number; nome: string; alvo: number | null };
 type MetaMes = { id: number; mes: string; texto: string; feita: number };
 
@@ -48,9 +49,12 @@ export function ajustarOrcamento(linhas: LinhaOrc[], reservaMes: number, sobra: 
   const folga = linhas.reduce((t, x) => t + folgaDe(x), 0);
   const deCategorias = Math.min(estouro, folga);
   const daReserva = Math.min(Math.max(estouro - deCategorias, 0), Math.max(reservaMes, 0));
+  // Parte do estouro que foi coberta (pelas sobras das outras categorias e pela reserva).
+  const cobertura = estouro > 0 ? (deCategorias + daReserva) / estouro : 0;
   const orcamento = linhas.map((x) => {
     const corte = folga > 0 ? (folgaDe(x) / folga) * deCategorias : 0;
-    return { ...x, ajustado: arred(x.realizado > x.orcado ? x.orcado : x.orcado - corte), corte: arred(corte) };
+    const reforco = x.realizado > x.orcado ? (x.realizado - x.orcado) * cobertura : 0;
+    return { ...x, ajustado: arred(x.realizado > x.orcado ? x.orcado + reforco : x.orcado - corte), corte: arred(corte), reforco: arred(reforco) };
   });
   const reservaAjustada = arred(reservaMes - daReserva);
   return {
@@ -60,7 +64,18 @@ export function ajustarOrcamento(linhas: LinhaOrc[], reservaMes: number, sobra: 
   };
 }
 
-export const catDoCusto =(c: Custo) => categoriaValida(c.categoria) ?? categorizar(c.item, c.grupo);
+const MESES_CURTOS = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+function compraDe(p?: { data_compra?: string | null; inicio?: string | null }) {
+  if (p?.data_compra) { const [y, m, d] = p.data_compra.split("-"); return ` · compra ${d}/${m}/${y.slice(2)}`; }
+  if (p?.inicio) { const [y, m] = p.inicio.split("-"); return ` · 1ª parcela ${MESES_CURTOS[Number(m) - 1]}/${y.slice(2)}`; }
+  return "";
+}
+export const catDoCusto = (c: Custo) => {
+  const cat = categoriaValida(c.categoria) ?? categorizar(c.item, c.grupo);
+  // Grupo Trabalho manda: se a categoria for pessoal, conta como "Trabalho e estudos".
+  if (c.grupo === "operacao" && CATEGORIAS.find((k) => k.id === cat)?.grupo !== "operacao") return "trabalho";
+  return cat;
+};
 export const catDaParcela = (p: Parcelamento) => categoriaValida(p.categoria) ?? categorizar(p.descricao);
 
 // Dia de 1 a 31, ou null quando vazio. undefined = inválido.
@@ -70,6 +85,16 @@ export function diaOuNulo(v: unknown): number | null | undefined {
   return Number.isInteger(n) && n >= 1 && n <= 31 ? n : undefined;
 }
 // Id de cartão (inteiro positivo) ou null quando "sem cartão".
+// Forma de pagamento quando não é cartão.
+export function formaOuNula(v: unknown, cartao: number | null): string | null {
+  return !cartao && typeof v === "string" && ["boleto", "pix", "debito"].includes(v) ? v : null;
+}
+// Conta de onde saiu o dinheiro, só quando não é cartão.
+export function contaOuNula(v: unknown, cartao: number | null): string | null {
+  if (cartao || typeof v !== "string") return null;
+  const t = v.trim().slice(0, 40);
+  return t || null;
+}
 export function cartaoOuNulo(v: unknown): number | null {
   if (v === null || v === "" || v === undefined) return null;
   const n = Number(v);
@@ -106,8 +131,8 @@ export async function extras(
   const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
   const listaCartoes = cartoes.results.map((k) => {
     const itens = [
-      ...custosMes.filter((c) => c.cartao_id === k.id).map((c) => ({ tipo: "fixo", nome: c.item, valor: c.valor, extra: "Conta fixa", pago: c.pago })),
-      ...parcelasMes.filter((x) => parcPorId.get(x.id)?.cartao_id === k.id).map((x) => ({ tipo: "parc", nome: x.descricao, valor: x.valor, extra: x.parcelas > 1 ? `Parcela ${x.n}/${x.parcelas}` : "Parcela única", pago: !!x.pago })),
+      ...custosMes.filter((c) => c.cartao_id === k.id).map((c) => ({ tipo: "fixo", nome: c.item, valor: c.valor, extra: `Conta fixa${c.dia ? ` · todo dia ${String(c.dia).padStart(2, "0")}` : ""}`, pago: c.pago })),
+      ...parcelasMes.filter((x) => parcPorId.get(x.id)?.cartao_id === k.id).map((x) => ({ tipo: "parc", nome: x.descricao, valor: x.valor, extra: `${x.parcelas > 1 ? `Parcela ${x.n}/${x.parcelas}` : "Parcela única"}${compraDe(parcPorId.get(x.id))}`, pago: !!x.pago })),
       ...avulsos.filter((a) => a.cartao_id === k.id).map((a) => ({ tipo: "avulso", nome: a.descricao, valor: a.valor, extra: `Gasto · ${dm(a.data)}`, pago: true })),
     ].sort((a, b) => b.valor - a.valor);
     return { ...k, itens, total: somaV(itens), pago: pagas.has(k.id) };
@@ -115,9 +140,20 @@ export async function extras(
 
   // Reserva: o que foi guardado no mês, o total por meta e por lugar.
   const doMes = reservas.results.filter((x) => x.data.startsWith(mes));
-  const guardadoMes = somaV(doMes);
+  // Rendimento não saiu do salário: não entra no "guardado do mês" nem abate da sobra.
+  const guardadoMes = somaV(doMes.filter((x) => !x.rendimento));
+  const rendimentoMes = somaV(doMes.filter((x) => x.rendimento));
   const porLocal = new Map<string, number>();
   reservas.results.forEach((x) => porLocal.set(x.local, (porLocal.get(x.local) || 0) + x.valor));
+  // Guardado até o fim do mês escolhido, separado por tipo + banco.
+  const ateMes = reservas.results.filter((x) => x.data.slice(0, 7) <= mes);
+  const porOnde = new Map<string, { tipo: string | null; banco: string | null; local: string; valor: number }>();
+  ateMes.forEach((x) => {
+    const chave = x.tipo || x.banco ? `${x.tipo}|${x.banco}` : x.local;
+    const atual = porOnde.get(chave) || { tipo: x.tipo, banco: x.banco, local: x.local, valor: 0 };
+    atual.valor += x.valor;
+    porOnde.set(chave, atual);
+  });
   // Previsão de guardar: 10% do que entra no mês, a não ser que tenha sido editada para este mês.
   const previsto = prevista ? prevista.valor : r2(caixa.entrou * 0.1);
   const reserva = {
@@ -126,11 +162,41 @@ export async function extras(
     minimo: r2(caixa.entrou * 0.1),
     livre: r2(caixa.sobra - guardadoMes),
     total: somaV(reservas.results),
+    totalAteMes: somaV(ateMes),
+    rendimentoMes,
+    ultima: reservas.results.find((x) => !x.rendimento && x.valor > 0) || null,
+    rendimentoAteMes: somaV(ateMes.filter((x) => x.rendimento)),
+    onde: [...porOnde.values()].map((x) => ({ ...x, valor: r2(x.valor) })).filter((x) => Math.abs(x.valor) > 0.004).sort((a, b) => b.valor - a.valor),
     locais: [...porLocal].map(([local, valor]) => ({ local, valor: r2(valor) })).sort((a, b) => b.valor - a.valor),
   };
+  // Meses futuros: soma também o que ainda falta guardar do previsto (10% ou valor editado) de cada mês,
+  // do mês atual até o escolhido.
+  const mesHoje = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date()).slice(0, 7);
+  const aGuardar: { mes: string; valor: number }[] = [];
+  if (mes >= mesHoje) {
+    const [ents, fixas, prevs] = await Promise.all([
+      env.DB.prepare("SELECT substr(data, 1, 7) AS mes, SUM(valor) AS v FROM entradas WHERE substr(data, 1, 7) >= ? AND substr(data, 1, 7) < ? GROUP BY 1").bind(mesHoje, mes).all<{ mes: string; v: number }>(),
+      env.DB.prepare("SELECT * FROM entradas_fixas").all<EntradaFixa>(),
+      env.DB.prepare("SELECT mes, valor FROM reserva_prevista WHERE mes >= ? AND mes < ?").bind(mesHoje, mes).all<{ mes: string; valor: number }>().catch(() => ({ results: [] as { mes: string; valor: number }[] })),
+    ]);
+    const entMes = new Map(ents.results.map((x) => [x.mes, x.v]));
+    const prevMes = new Map(prevs.results.map((x) => [x.mes, x.valor]));
+    for (let m = mesHoje; m <= mes; m = somarMeses(m, 1)) {
+      const prev = m === mes ? previsto
+        : prevMes.has(m) ? prevMes.get(m)!
+        : r2(((entMes.get(m) || 0) + somaV(fixas.results.filter((x) => entradaFixaAtiva(x, m)))) * 0.1);
+      const feito = somaV(reservas.results.filter((x) => !x.rendimento && x.data.startsWith(m)));
+      const falta = r2(prev - feito);
+      if (falta > 0.004) aGuardar.push({ mes: m, valor: falta });
+    }
+  }
+  (reserva as any).aGuardar = aGuardar;
+  (reserva as any).projetado = r2(reserva.totalAteMes + somaV(aGuardar));
   const ajuste = ajustarOrcamento(orcamento, reserva.abate, caixa.sobra);
   reserva.livre = ajuste.livre;
-  const listaMetas = metas.results.map((m) => ({ ...m, guardado: somaV(reservas.results.filter((x) => x.meta_id === m.id)) }));
+  // O previsto vai para a meta da reserva mais recente.
+  const metaPadrao = reservas.results.find((x) => x.meta_id)?.meta_id ?? null;
+  const listaMetas = metas.results.map((m) => ({ ...m, guardado: somaV(reservas.results.filter((x) => x.meta_id === m.id)), guardadoAteMes: somaV(ateMes.filter((x) => x.meta_id === m.id)), projetadoAteMes: r2(somaV(ateMes.filter((x) => x.meta_id === m.id)) + (m.id === metaPadrao ? somaV(aGuardar) : 0)) }));
 
   return { cartoes: listaCartoes, orcamento: ajuste.orcamento, ajuste: ajuste.resumo, reserva, metas: listaMetas, metasMes: metasMes.results.map((x) => ({ ...x, feita: !!x.feita })) };
 }
@@ -259,11 +325,34 @@ export async function apiPlanejar(req: Request, env: Db, p: string, metodo: stri
   // Reserva (dinheiro guardado). Valor negativo = retirada.
   if (p === "/api/reservas" && metodo === "POST") {
     const b = await corpo(req);
-    const local = texto(b.local, 60);
+    const tipo = typeof b.tipo === "string" && TIPOS_RESERVA[b.tipo] ? b.tipo : null;
+    const banco = texto(b.banco, 40) || null;
+    const aplicacao = texto(b.aplicacao, 60) || null;
+    // "Cofrinho · PicPay", ou o texto antigo de "onde guardou" se vier só ele.
+    const local = tipo || banco ? [tipo ? TIPOS_RESERVA[tipo] : "", banco || ""].filter(Boolean).join(" · ") : texto(b.local, 60);
     const valor = Number(b.valor);
     const meta = cartaoOuNulo(b.meta_id);
-    if (!DATA.test(String(b.data)) || !local || !Number.isFinite(valor) || valor === 0 || Math.abs(valor) > 1e7) return erro("Preencha data, onde guardou e o valor.");
-    await env.DB.prepare("INSERT INTO reservas (data, local, valor, meta_id) VALUES (?, ?, ?, ?)").bind(String(b.data), local, valor, meta).run();
+    if (!DATA.test(String(b.data)) || !local || !Number.isFinite(valor) || valor === 0 || Math.abs(valor) > 1e7) return erro("Preencha a data, onde guardou e o valor.");
+    await env.DB.prepare("INSERT INTO reservas (data, local, valor, meta_id, tipo, banco, aplicacao) VALUES (?, ?, ?, ?, ?, ?, ?)").bind(String(b.data), local, valor, meta, tipo, banco, aplicacao).run();
+    return ok();
+  }
+  // Atualizar saldo de um lugar: grava a diferença como rendimento.
+  if (p === "/api/reservas/saldo" && metodo === "POST") {
+    const b = await corpo(req);
+    const saldo = Number(b.saldo);
+    const data = String(b.data);
+    const tipo = typeof b.tipo === "string" && TIPOS_RESERVA[b.tipo] ? b.tipo : null;
+    const banco = texto(b.banco, 40) || null;
+    const local = texto(b.local, 60);
+    if (!DATA.test(data) || !Number.isFinite(saldo) || saldo < 0 || saldo > 1e8 || (!tipo && !banco && !local)) return erro("Escolha o lugar e informe o saldo.");
+    const doLugar = (await env.DB.prepare("SELECT * FROM reservas WHERE data <= ? ORDER BY data DESC, id DESC").bind(data).all<Reserva>()).results
+      .filter((x) => (tipo || banco ? x.tipo === tipo && x.banco === banco : x.local === local));
+    const atual = somaV(doLugar);
+    const dif = r2(saldo - atual);
+    if (Math.abs(dif) < 0.005) return erro("O saldo já está igual ao do app.");
+    const ult = doLugar[0];
+    await env.DB.prepare("INSERT INTO reservas (data, local, valor, meta_id, tipo, banco, aplicacao, rendimento) VALUES (?, ?, ?, ?, ?, ?, ?, 1)")
+      .bind(data, ult ? ult.local : local, dif, ult ? ult.meta_id : null, tipo, banco, ult ? ult.aplicacao : null).run();
     return ok();
   }
   const delRes = p.match(/^\/api\/reservas\/(\d+)$/);

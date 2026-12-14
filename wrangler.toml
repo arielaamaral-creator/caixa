@@ -5,6 +5,10 @@ compatibility_date = "2026-09-01"
 # Seu nome: aparece na saudação ("Bom dia, Ana") e no menu.
 [vars]
 NOME = "Você"
+# Botão de IA no topo do app: "claude", "chatgpt", "gemini", "interno" (assistente
+# de dentro do app, precisa de chave da Anthropic) ou "nenhuma".
+# Ele abre a IA, que lança no Caixa pelo conector (veja o README).
+IA = "claude"
 
 # Puxa as transações do banco (Meu Pluggy) às 08h e às 19h de Brasília.
 # Sem as chaves da Pluggy, não faz nada.

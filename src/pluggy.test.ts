@@ -16,3 +16,12 @@ describe("classificar (extrato do banco)", () => {
     expect(d("PAGTO PIX AUT EXT", -103.4)).toEqual({ acao: "gasto", descricao: "Pix automático (assinatura)" });
   });
 });
+
+import { classificar as cls } from "./pluggy";
+describe("pagamento de fatura", () => {
+  it("não vira gasto (as compras já estão nos cartões)", () => {
+    for (const d of ["PAGTO FATURA CARTAO", "PAGAMENTO DE FATURA", "FAT CARTAO PICPAY"]) {
+      expect(cls({ description: d, amount: -500, type: "DEBIT" }).acao).toBe("ignorar");
+    }
+  });
+});
