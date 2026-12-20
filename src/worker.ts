@@ -4,11 +4,12 @@ import { mcp } from "./mcp";
 import { conversar, transcrever, hojeSP, type Imagem } from "./assistente";
 import { veredito } from "./veredito";
 import { enviarResumo } from "./email";
-import { sincronizar } from "./pluggy";
+import { sincronizar, chaveCat } from "./pluggy";
 import { extras, apiPlanejar, catDoCusto, cartaoOuNulo, formaOuNula, contaOuNula, competenciaCom, entradaFixaAtiva, type CartaoDias, type EntradaFixa } from "./planejar";
 import ICONE_192 from "./icones/icone-192.png";
 import ICONE_512 from "./icones/icone-512.png";
 import ICONE_APPLE from "./icones/apple-touch-icon.png";
+const texto = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
 
 // App instalavel (PWA): manifesto, icones e service worker ficam fora da senha,
 // porque o celular busca esses arquivos sem o cookie de sessao.
@@ -219,8 +220,39 @@ async function resumo(env: Env, mes: string) {
   const avAberto = listaAvulsos.filter((a) => a.cartao_id && faturaAberta.has(a.cartao_id)).reduce((t, a) => t + a.valor, 0);
   caixa.pago -= avAberto;
   caixa.aPagar += avAberto;
-  const saida = { mes, caixa, banco, categorias: CATEGORIAS, custos: listaCustos, custosTodos, avulsos: listaAvulsos, gastosDoDia: avulsosJanela.results.filter((a) => a.data.startsWith(mes)), entradas: entradas.results, entradasFixas: fixasMes, entradasFixasTodas: fixasEnt.results, aReceber, historico, parcelas: parcelasMes, dividas, ...plano };
+  // O que chegou do banco e ainda não foi revisado.
+  const [rvA, rvE, rvP, rvX, itensCfg] = await Promise.all([
+    env.DB.prepare("SELECT id, data, descricao, valor, categoria, cartao_id FROM avulsos WHERE revisar = 1 ORDER BY data DESC").all<any>().catch(() => ({ results: [] as any[] })),
+    env.DB.prepare("SELECT id, data, descricao, valor FROM entradas WHERE revisar = 1 ORDER BY data DESC").all<any>().catch(() => ({ results: [] as any[] })),
+    env.DB.prepare("SELECT id, data_compra AS data, descricao, valor_parcela AS valor, parcelas, inicio, categoria, cartao_id FROM parcelamentos WHERE revisar = 1 ORDER BY id DESC").all<any>().catch(() => ({ results: [] as any[] })),
+    env.DB.prepare("SELECT externo AS id, data, valor, texto AS descricao, apagado FROM estornos_banco ORDER BY data DESC").all<any>().catch(() => ({ results: [] as any[] })),
+    lerCfg(env, "pluggy_itens"),
+  ]);
+  const novosBanco = [
+    ...rvA.results.map((x: any) => ({ ...x, tipo: "avulso", categoria: categoriaValida(x.categoria) ?? categorizar(x.descricao) })),
+    ...rvE.results.map((x: any) => ({ ...x, tipo: "entrada" })),
+    ...rvP.results.map((x: any) => ({ ...x, tipo: "parcelamento", categoria: categoriaValida(x.categoria) ?? categorizar(x.descricao) })),
+    ...rvX.results.map((x: any) => ({ ...x, tipo: "estorno" })),
+  ];
+  let bancosItens: unknown = null;
+  try { bancosItens = itensCfg ? JSON.parse(itensCfg) : null; } catch { bancosItens = null; }
+  // Investimentos: saldo de hoje, variação no mês (contra o último saldo antes do mês) e lucro (se você informou quanto pagou).
+  const invLista = (await env.DB.prepare("SELECT * FROM investimentos WHERE ativo = 1 ORDER BY saldo DESC").all<{ id: string; nome: string; tipo: string | null; onde: string | null; quantidade: number | null; preco: number | null; saldo: number; data: string; custo: number | null }>().catch(() => ({ results: [] as any[] }))).results;
+  const invHist = invLista.length ? (await env.DB.prepare("SELECT inv_id, data, saldo FROM invest_hist ORDER BY data").all<{ inv_id: string; data: string; saldo: number }>().catch(() => ({ results: [] as any[] }))).results : [];
+  const investimentos = invLista.map((x) => {
+    const h = invHist.filter((y) => y.inv_id === x.id);
+    const antes = h.filter((y) => y.data < mes + "-01").pop();
+    const primeiro = h[0];
+    return { ...x, varMes: antes ? Math.round((x.saldo - antes.saldo) * 100) / 100 : null, desde: primeiro ? primeiro.data : x.data, varDesde: primeiro ? Math.round((x.saldo - primeiro.saldo) * 100) / 100 : 0, lucro: x.custo != null ? Math.round((x.saldo - x.custo) * 100) / 100 : null };
+  });
+  const saida = { mes, caixa, banco: { ...banco, itens: bancosItens }, novosBanco, investimentos, categorias: CATEGORIAS, custos: listaCustos, custosTodos, avulsos: listaAvulsos, gastosDoDia: avulsosJanela.results.filter((a) => a.data.startsWith(mes)), entradas: entradas.results, entradasFixas: fixasMes, entradasFixasTodas: fixasEnt.results, aReceber, historico, parcelas: parcelasMes, dividas, ...plano };
   return { ...saida, veredito: veredito(saida, mes === hojeSP().slice(0, 7)) };
+}
+
+// Guarda a categoria escolhida para os próximos lançamentos do banco com nome parecido.
+async function aprender(env: Env, descricao: string, categoria: string) {
+  const ks = chaveCat(descricao);
+  if (ks.length) await env.DB.batch(ks.map((k) => env.DB.prepare("INSERT OR REPLACE INTO cat_aprendida (chave, categoria) VALUES (?, ?)").bind(k, categoria))).catch(() => null);
 }
 
 async function corpo(req: Request): Promise<Record<string, unknown>> {
@@ -304,7 +336,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return json(await resumo(env, mes));
   }
 
-  if (p === "/api/sincronizar" && metodo === "POST") return json(await sincronizar(env));
+  if (p === "/api/sincronizar" && metodo === "POST") return json(await sincronizar(env, { faturas: async (m: string) => ((await resumo(env, m)) as any).cartoes.map((k: any) => ({ id: k.id, nome: k.nome, total: k.total })) }));
 
   if (p === "/api/custos" && metodo === "POST") {
     const b = await corpo(req);
@@ -365,7 +397,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     if (!Number.isInteger(parcelas) || parcelas < 1 || parcelas > 240) return erro("Número de parcelas vai de 1 a 240.");
     if (inicio !== null && !MES.test(inicio)) return erro("Mês da 1ª parcela inválido.");
     if (dia !== null && (!Number.isInteger(dia) || dia < 1 || dia > 31)) return erro("Dia de vencimento vai de 1 a 31.");
-    const categoria = categoriaValida(b.categoria);
+    const categoria = categoriaValida(b.categoria) ?? (b.auto_categoria ? categorizar(descricao) : null);
     const cartao = cartaoOuNulo(b.cartao_id);
     const forma = formaOuNula(b.forma, cartao);
     const conta = contaOuNula(b.conta, cartao);
@@ -383,6 +415,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   const delParc = p.match(/^\/api\/parcelamentos\/(\d+)$/);
   if (delParc && metodo === "DELETE") {
     await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO ignorados_banco (externo) SELECT externo FROM parcelamentos WHERE id = ? AND externo IS NOT NULL").bind(Number(delParc[1])),
       env.DB.prepare("DELETE FROM pagos_parc WHERE parc_id = ?").bind(Number(delParc[1])),
       env.DB.prepare("DELETE FROM parcelamentos WHERE id = ?").bind(Number(delParc[1])),
     ]);
@@ -414,19 +447,83 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     return json({ ok: true });
   }
 
+  // Revisou o que chegou do banco: some da lista (um item ou todos).
+  if (p === "/api/banco-novos/ok" && metodo === "POST") {
+    const b = await corpo(req);
+    if (b.todos) {
+      await env.DB.batch([env.DB.prepare("UPDATE avulsos SET revisar = 0 WHERE revisar = 1"), env.DB.prepare("UPDATE entradas SET revisar = 0 WHERE revisar = 1"), env.DB.prepare("UPDATE parcelamentos SET revisar = 0 WHERE revisar = 1"), env.DB.prepare("DELETE FROM estornos_banco")]);
+      return json({ ok: true });
+    }
+    const t = String(b.tipo), id = b.id;
+    if (t === "avulso") await env.DB.prepare("UPDATE avulsos SET revisar = 0 WHERE id = ?").bind(Number(id)).run();
+    else if (t === "entrada") await env.DB.prepare("UPDATE entradas SET revisar = 0 WHERE id = ?").bind(Number(id)).run();
+    else if (t === "parcelamento") await env.DB.prepare("UPDATE parcelamentos SET revisar = 0 WHERE id = ?").bind(Number(id)).run();
+    else if (t === "estorno") await env.DB.prepare("DELETE FROM estornos_banco WHERE externo = ?").bind(String(id)).run();
+    else return erro("Pedido inválido.");
+    return json({ ok: true });
+  }
+  // Trocar a categoria de um parcelamento (e lembrar para os próximos com nome parecido).
+  const catParc = p.match(/^\/api\/parcelamentos\/(\d+)\/categoria$/);
+  if (catParc && metodo === "PUT") {
+    const cat = categoriaValida((await corpo(req)).categoria);
+    if (!cat) return erro("Categoria inválida.");
+    const linha = await env.DB.prepare("SELECT descricao FROM parcelamentos WHERE id = ?").bind(Number(catParc[1])).first<{ descricao: string }>();
+    await env.DB.prepare("UPDATE parcelamentos SET categoria = ? WHERE id = ?").bind(cat, Number(catParc[1])).run();
+    if (linha) await aprender(env, linha.descricao, cat);
+    return json({ ok: true });
+  }
   // Trocar a categoria de um gasto (o grupo vem junto).
   const catAvulso = p.match(/^\/api\/avulsos\/(\d+)$/);
   if (catAvulso && metodo === "PUT") {
     const cat = categoriaValida((await corpo(req)).categoria);
     if (!cat) return erro("Categoria inválida.");
+    const nomeAv = await env.DB.prepare("SELECT descricao FROM avulsos WHERE id = ?").bind(Number(catAvulso[1])).first<{ descricao: string }>();
+    if (nomeAv) await aprender(env, nomeAv.descricao, cat);
     // Troca em todos os gastos com o mesmo nome, de qualquer mês.
     await env.DB.prepare("UPDATE avulsos SET categoria = ?, grupo = ? WHERE id = ? OR lower(trim(descricao)) = (SELECT lower(trim(descricao)) FROM avulsos WHERE id = ?)").bind(cat, grupoDa(cat), Number(catAvulso[1]), Number(catAvulso[1])).run();
     return json({ ok: true });
   }
 
+  // Quanto você pagou num investimento (para calcular o lucro). Vazio apaga.
+  const invCusto = p.match(/^\/api\/investimentos\/([\w-]+)$/);
+  const numOuNulo = (x: unknown) => (x === "" || x === null || x === undefined ? null : Number(x));
+  if (invCusto && metodo === "PUT") {
+    const b = await corpo(req);
+    const v = numOuNulo(b.custo);
+    if (v !== null && (!Number.isFinite(v) || v < 0 || v > 1e9)) return erro("Valor inválido.");
+    await env.DB.prepare("UPDATE investimentos SET custo = ? WHERE id = ?").bind(v, invCusto[1]).run();
+    // Lançado à mão: também dá para mudar nome, onde e o valor de hoje.
+    if (invCusto[1].startsWith("manual-") && b.saldo !== undefined) {
+      const sd = Number(b.saldo), hoje = hojeSP();
+      if (!Number.isFinite(sd) || sd < 0 || sd > 1e9) return erro("Valor de hoje inválido.");
+      await env.DB.batch([
+        env.DB.prepare("UPDATE investimentos SET nome = COALESCE(?, nome), onde = ?, saldo = ?, data = ? WHERE id = ?").bind(texto(b.nome, 80) || null, texto(b.onde, 60) || null, sd, hoje, invCusto[1]),
+        env.DB.prepare("INSERT OR REPLACE INTO invest_hist (inv_id, data, saldo) VALUES (?, ?, ?)").bind(invCusto[1], hoje, sd),
+      ]);
+    }
+    return json({ ok: true });
+  }
+  if (invCusto && metodo === "DELETE" && invCusto[1].startsWith("manual-")) {
+    await env.DB.batch([env.DB.prepare("DELETE FROM investimentos WHERE id = ?").bind(invCusto[1]), env.DB.prepare("DELETE FROM invest_hist WHERE inv_id = ?").bind(invCusto[1])]);
+    return json({ ok: true });
+  }
+  if (p === "/api/investimentos" && metodo === "POST") {
+    const b = await corpo(req);
+    const nome = texto(b.nome, 80), sd = Number(b.saldo), c = numOuNulo(b.custo), hoje = hojeSP();
+    if (!nome) return erro("Dê um nome ao investimento.");
+    if (!Number.isFinite(sd) || sd < 0 || sd > 1e9) return erro("Valor de hoje inválido.");
+    if (c !== null && (!Number.isFinite(c) || c < 0 || c > 1e9)) return erro("Valor investido inválido.");
+    const id = `manual-${crypto.randomUUID()}`;
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO investimentos (id, nome, tipo, onde, saldo, data, custo, ativo) VALUES (?, ?, 'MANUAL', ?, ?, ?, ?, 1)").bind(id, nome, texto(b.onde, 60) || null, sd, hoje, c),
+      env.DB.prepare("INSERT OR REPLACE INTO invest_hist (inv_id, data, saldo) VALUES (?, ?, ?)").bind(id, hoje, sd),
+    ]);
+    return json({ ok: true });
+  }
   const delAvulso = p.match(/^\/api\/avulsos\/(\d+)$/);
   if (delAvulso && metodo === "DELETE") {
-    await env.DB.prepare("DELETE FROM avulsos WHERE id = ?").bind(Number(delAvulso[1])).run();
+    // Apagou algo que veio do banco: a sincronização não traz de novo.
+    await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO ignorados_banco (externo) SELECT externo FROM avulsos WHERE id = ? AND externo IS NOT NULL AND externo NOT LIKE 'rend-%'").bind(Number(delAvulso[1])), env.DB.prepare("DELETE FROM avulsos WHERE id = ?").bind(Number(delAvulso[1]))]);
     return json({ ok: true });
   }
 
@@ -443,7 +540,7 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
 
   const delEntrada = p.match(/^\/api\/entradas\/(\d+)$/);
   if (delEntrada && metodo === "DELETE") {
-    await env.DB.prepare("DELETE FROM entradas WHERE id = ?").bind(Number(delEntrada[1])).run();
+    await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO ignorados_banco (externo) SELECT externo FROM entradas WHERE id = ? AND externo IS NOT NULL AND externo NOT LIKE 'rend-%'").bind(Number(delEntrada[1])), env.DB.prepare("DELETE FROM entradas WHERE id = ?").bind(Number(delEntrada[1]))]);
     return json({ ok: true });
   }
 
@@ -525,7 +622,7 @@ export default {
       const ok = (tok && env.INGEST_TOKEN && (await igual(tok, env.INGEST_TOKEN))) || (await sessaoValida(req, env));
       if (!ok) return erro("Sessão expirada. Entre de novo.", 401);
       const de = url.searchParams.get("previa_de") || undefined, ate = url.searchParams.get("previa_ate") || undefined;
-      return json(await sincronizar(env, de && DATA.test(de) ? { previaDe: de, previaAte: ate && DATA.test(ate) ? ate : undefined } : {}));
+      return json(await sincronizar(env, { ...{ faturas: async (m: string) => ((await resumo(env, m)) as any).cartoes.map((k: any) => ({ id: k.id, nome: k.nome, total: k.total })) }, ...(de && DATA.test(de) ? { previaDe: de, previaAte: ate && DATA.test(ate) ? ate : undefined } : {}) }));
     }
     if (url.pathname === "/api/assistente" && req.method === "POST") {
       const tok = req.headers.get("x-ingest-token") || "";
@@ -572,7 +669,7 @@ export default {
 
   // Cron (wrangler.toml): puxa as transacoes novas do banco.
   async scheduled(evento: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    ctx.waitUntil(sincronizar(env));
+    ctx.waitUntil(sincronizar(env, { faturas: async (m: string) => ((await resumo(env, m)) as any).cartoes.map((k: any) => ({ id: k.id, nome: k.nome, total: k.total })) }));
     // Dia 1º, na rodada das 8h de Brasília: manda o resumo do mês que passou (uma vez só).
     const hoje = hojeSP();
     if (evento.cron === "0 11 * * *" && hoje.endsWith("-01")) {

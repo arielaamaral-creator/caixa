@@ -404,6 +404,12 @@ span.tag-banco { cursor: default; }
 .cart summary .nome small { display: block; color: var(--muted); font-size: 12.5px; margin-top: 1px; }
 .cart summary .val { font-weight: 600; white-space: nowrap; font-size: 15px; }
 .cart.pago summary .val, .cart.pago summary .nome b { color: var(--faint); }
+.orc-l { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 14px; color: var(--muted); }
+.orc-l b { font-weight: 500; color: var(--fg); }
+.orc-l.forte { color: inherit; font-weight: 600; border-top: 1px solid var(--line); margin-top: 4px; padding-top: 7px; }
+.orc-pode { font-size: 16px; margin-top: 10px; }
+.orc-nota { display: block; color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
+.orc-cab { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); padding: 8px 2px 2px; }
 .aj-aviso { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 13px; line-height: 1.5; color: var(--muted); }
 #res-aj { margin: 10px 0 0; }
 .orc small.aj { display: block; color: var(--muted); font-style: italic; }
@@ -416,6 +422,20 @@ span.tag-banco { cursor: default; }
 .cart-acoes { display: flex; gap: 8px; margin-top: 10px; }
 .cart-vazios { margin: 12px 0 0; padding-top: 12px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.6; }
 .link { border: 0; background: none; padding: 0; font: inherit; color: var(--fg); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+#inv-lista .nome small { white-space: normal; }
+.orc-era { color: var(--muted); font-size: 12px; }
+.aviso-box { margin-bottom: 14px; border-radius: 20px; padding: 14px 18px; background: #fff7ed; box-shadow: inset 0 0 0 2px #fdba74; font-size: 14px; display: grid; gap: 6px; }
+.aviso-box b { font-weight: 700; }
+.bn-card { margin-bottom: 14px; }
+#bn-lista li { align-items: center; }
+#bn-lista .nome small { white-space: normal; }
+#bn-lista .cat-sel { margin-top: 4px; max-width: 100%; }
+.bn-acoes { display: flex; gap: 4px; }
+.bn-ok { color: #16a34a; }
+
+#inv-lista li.inv-grupo { padding: 12px 0 4px; }
+#inv-lista li.inv-grupo .nome b, #inv-lista li.inv-grupo .val { font-size: 13px; color: var(--muted); font-weight: 600; }
+#inv-lista .nome small + small { margin-top: 2px; }
 .cart .lista li + li { border-top-color: var(--soft2); }
 .tile.t-cart { background: color-mix(in srgb, #4f6bff 13%, transparent); color: #4f6bff; }
 
@@ -624,6 +644,12 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
         <article class="kpi green" style="--d:100ms"><div class="t"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span>Falta pagar</div><div><div class="v num" id="k-falta">—</div><div class="s" id="k-falta-s"></div></div></article>
       </div>
 
+      <article class="aviso-box" id="avisos" hidden></article>
+      <article class="card bn-card" id="bn-card" hidden>
+        <div class="cab"><h2>Chegou do banco<small id="bn-sub">confira o que entrou sozinho</small></h2><button class="btn sm" id="bn-todos">Tudo certo</button></div>
+        <ul class="lista" id="bn-lista"></ul>
+      </article>
+
       <a class="guardado" id="guardado" href="#planejar" style="--d:115ms">
         <div class="g-top"><span>Dinheiro guardado</span><span class="g-tag" id="g-mes"></span></div>
         <div class="g-val num" id="g-total"></div>
@@ -752,7 +778,7 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     <!-- PLANEJAMENTO -->
     <section class="view vista grade" id="v-planejar" hidden style="margin-top:0">
       <article class="card span7">
-        <div class="cab"><h2>Orçado x realizado<small>quanto pode gastar em cada categoria no mês</small></h2><button class="btn sm ghost" id="orc-todas">Editar</button></div>
+        <div class="cab"><h2>Orçamento<small>limite, gasto e quanto resta em cada categoria</small></h2><button class="btn sm ghost" id="orc-todas">Editar</button></div>
         <div class="orc-tot num" id="orc-tot"></div>
         <div id="orc-lista"></div>
       </article>
@@ -767,6 +793,14 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
           <ul class="lista num" id="res-lista"></ul>
           <div class="cab sub-cab"><h2>Metas<small>pra que você está juntando</small></h2><button class="btn sm ghost" id="add-meta">+ Meta</button></div>
           <div id="metas-lista"></div>
+        </article>
+        <article class="card" id="inv-card" hidden>
+          <div class="cab"><h2>Investimentos<small id="inv-sub">fora da reserva · atualizado todo dia</small></h2><button class="btn sm" id="add-inv">+ Investimento</button></div>
+          <div class="res-top"><div><small>Valor hoje</small><div class="valor num" id="inv-total"></div></div></div>
+          <div class="meta num" id="inv-pago-l"><span>Total investido</span><b id="inv-pago"></b></div>
+          <div class="meta num" id="inv-luc-l"><span>Lucro</span><b id="inv-luc"></b></div>
+          <div class="meta num" id="inv-mes-l"><span id="inv-mes-rot"></span><b id="inv-mes"></b></div>
+          <ul class="lista num" id="inv-lista"></ul>
         </article>
         <article class="card">
           <div class="cab"><h2>Metas do mês<small id="mm-sub"></small></h2></div>
@@ -852,8 +886,9 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
       <label class="f" for="dlg-valor"><span id="lbl-valor">Valor (R$)</span><input id="dlg-valor" type="number" step="0.01" min="0" inputmode="decimal" required></label>
       <label class="f" for="dlg-cat" id="lbl-cat">Categoria<select id="dlg-cat"></select></label>
       <label class="f" for="dlg-grupo" id="lbl-grupo">Grupo<select id="dlg-grupo"><option value="pessoal">Casa e pessoal</option><option value="operacao">Trabalho</option></select></label>
-      <label class="f" for="dlg-parcelas" id="lbl-parcelas" hidden>Nº de parcelas<input id="dlg-parcelas" type="number" min="1" max="240" inputmode="numeric" value="1"></label>
+      <label class="f" for="dlg-parcelas" id="lbl-parcelas" hidden><span id="lbl-parc-t">Nº de parcelas</span><input id="dlg-parcelas" type="number" min="1" max="240" inputmode="numeric" value="1"></label>
     </div>
+    <p class="orc-nota" id="dlg-parc-info" hidden></p>
     <label class="f" for="dlg-data" id="lbl-data">Data<input id="dlg-data" type="date"></label>
     <label class="f" for="dlg-cartao" id="lbl-cartao">Pagamento<select id="dlg-cartao"></select></label>
     <label class="f" for="dlg-conta" id="lbl-conta" hidden>De qual conta<input id="dlg-conta" maxlength="40" list="dl-contas" placeholder="Ex.: PicPay"><datalist id="dl-contas"></datalist></label>
@@ -1193,6 +1228,51 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
   }
   $$('#f-roda .pill-tab').forEach((x) => x.addEventListener('click', () => { visRoda = x.dataset.r; roda(); }));
 
+  // "Chegou do banco": o que entrou sozinho e ainda não foi conferido. E avisos (banco desconectado, investimento sem atualizar).
+  function renderChegou() {
+    const d = dados;
+    const nv = d.novosBanco || [];
+    const optsC = (sel) => d.categorias.map((k) => `<option value="${k.id}" ${k.id === sel ? 'selected' : ''}>${esc(k.nome)}</option>`).join('');
+    const nomeCartao = (id) => { const k = d.cartoes.find((c) => c.id === id); return k ? `cartão ${k.nome}` : ''; };
+    $('#bn-card').hidden = !nv.length;
+    $('#bn-sub').textContent = nv.length === 1 ? '1 lançamento para conferir' : `${nv.length} lançamentos para conferir`;
+    $('#bn-lista').innerHTML = nv.map((x) => {
+      const dt = x.data ? `${x.data.slice(8, 10)}/${x.data.slice(5, 7)}` : '';
+      if (x.tipo === 'estorno') return `<li><span class="tile t-in">${SVG('<path d="M9 14l-4-4 4-4M5 10h10a4 4 0 010 8h-1"/>')}</span><span class="nome"><b>Estorno: ${esc(x.descricao)}</b><small>${dt} · voltou ${brl.format(x.valor)} · tirei "${esc(x.apagado)}"</small></span><span class="bn-acoes"><button class="icbtn bn-ok" data-bnok="estorno|${esc(x.id)}" aria-label="Ok">${ICHECK}</button></span></li>`;
+      const det = x.tipo === 'entrada' ? 'entrada' : x.tipo === 'parcelamento' ? `${x.parcelas}x · 1ª em ${MESES_C[Number(x.inicio.slice(5, 7)) - 1]}/${x.inicio.slice(2, 4)}` : (x.cartao_id ? nomeCartao(x.cartao_id) : 'conta');
+      const val = x.tipo === 'entrada' ? `<span class="val ok">+ ${brl.format(x.valor)}</span>` : `<span class="val">${brl.format(x.valor)}${x.tipo === 'parcelamento' ? '/mês' : ''}</span>`;
+      const cat = x.tipo === 'entrada' ? '' : `<select class="cat-sel" data-bncat="${x.tipo}|${x.id}" aria-label="Categoria de ${esc(x.descricao)}">${optsC(x.categoria)}</select>`;
+      const del = x.tipo === 'avulso' ? `/api/avulsos/${x.id}` : x.tipo === 'entrada' ? `/api/entradas/${x.id}` : `/api/parcelamentos/${x.id}`;
+      return `<li><span class="nome"><b>${esc(x.descricao)}</b><small>${[dt, det].filter(Boolean).join(' · ')}</small>${cat}</span>${val}<span class="bn-acoes"><button class="icbtn bn-ok" data-bnok="${x.tipo}|${x.id}" aria-label="Está certo">${ICHECK}</button><button class="icbtn" data-bndel="${del}" aria-label="Apagar ${esc(x.descricao)}">${lixo}</button></span></li>`;
+    }).join('');
+    $$('[data-bnok]').forEach((b) => b.addEventListener('click', async () => {
+      const [tipo, id] = b.dataset.bnok.split('|');
+      try { await chamar('/api/banco-novos/ok', { method: 'POST', body: JSON.stringify({ tipo, id }) }); carregar(); } catch (e) { toast(e.message); }
+    }));
+    $$('[data-bndel]').forEach((b) => b.addEventListener('click', () => apagar(b.dataset.bndel, b)));
+    $$('[data-bncat]').forEach((sel) => sel.addEventListener('change', async () => {
+      const [tipo, id] = sel.dataset.bncat.split('|');
+      const url = tipo === 'avulso' ? `/api/avulsos/${id}` : `/api/parcelamentos/${id}/categoria`;
+      try { await chamar(url, { method: 'PUT', body: JSON.stringify({ categoria: sel.value }) }); toast('Categoria trocada; os próximos com esse nome já vêm nela'); carregar(); } catch (e) { toast(e.message); }
+    }));
+    // Avisos
+    const av = [];
+    const itens = (d.banco && d.banco.itens) || [];
+    const agora = Date.now();
+    itens.forEach((it) => {
+      const velho = it.atualizado && agora - new Date(it.atualizado).getTime() > 3 * 864e5;
+      const erro = it.situacao && it.situacao !== 'UPDATED' && it.situacao !== 'UPDATING';
+      if (erro || velho) av.push(`<div>⚠️ <b>${esc(it.banco)}</b> ${erro ? 'está com problema na conexão' : 'não manda dados há mais de 3 dias'}. Abra o MeuPluggy e reconecte essa conta.</div>`);
+    });
+    (d.investimentos || []).filter((x) => x.id.startsWith('manual-') && x.data && (agora - new Date(x.data + 'T12:00:00').getTime()) > 30 * 864e5).forEach((x) => {
+      av.push(`<div>📈 Atualize o valor de <b>${esc(x.nome)}</b> (último em ${x.data.slice(8, 10)}/${x.data.slice(5, 7)}). Fica em Planejamento → Investimentos → editar.</div>`);
+    });
+    $('#avisos').hidden = !av.length;
+    $('#avisos').innerHTML = av.join('');
+  }
+  $('#bn-todos').addEventListener('click', async () => {
+    try { await chamar('/api/banco-novos/ok', { method: 'POST', body: JSON.stringify({ todos: true }) }); toast('Tudo conferido'); carregar(); } catch (e) { toast(e.message); }
+  });
   function render() {
     const d = dados;
     const c = d.caixa;
@@ -1204,13 +1284,15 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     const atr = lembretes.filter(atrasada);
 
     // KPIs
-    // Posso gastar = o que entrou − o que saiu − a reserva prevista do mês (já ajustada).
+    // Posso gastar = o que resta do limite das categorias (sem orçamento: entrou − saiu − reserva).
     const res = d.ajuste.reservaAjustada;
     const livre = d.reserva.livre;
     $('#k-sobra').innerHTML = grande(livre);
     renderGuardado();
+    renderChegou();
     mostrarResumoAnterior();
-    $('#k-sobra-s').textContent = !c.entrou ? 'nenhuma entrada lançada' : res ? `sobra ${brl.format(c.sobra)} − reserva ${brl.format(res)}` : livre >= 0 ? 'o que entrou menos o que saiu' : `faltam ${brl0.format(-livre)} pra fechar`;
+    const comOrc = (d.orcamento || []).some((x) => x.orcado > 0);
+    $('#k-sobra-s').textContent = !c.entrou ? 'nenhuma entrada lançada' : comOrc ? (livre > 0 ? 'o que ainda resta do limite das categorias' : 'limite das categorias usado') : res ? `sobra ${brl.format(c.sobra)} − reserva ${brl.format(res)}` : livre >= 0 ? 'o que entrou menos o que saiu' : `faltam ${brl0.format(-livre)} pra fechar`;
     $('#k-sobra-tag').textContent = c.entrou ? `${livre < 0 ? '−' : ''}${Math.abs(Math.floor((livre / c.entrou) * 100))}%` : '';
     $('#k-sobra-tag').hidden = !c.entrou;
     $('#k-entrou').innerHTML = grande(c.entrou);
@@ -1571,20 +1653,27 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
   function renderGuardado() {
     const d = dados, r = d.reserva;
     const nomeMes = MESES[Number(mes.slice(5, 7)) - 1];
-    const vazio = !r.totalAteMes && !r.onde.length;
+    // Investimentos (separados da reserva) também entram no dinheiro guardado, com o valor de hoje.
+    const invPorOnde = [...(d.investimentos || []).reduce((m, x) => m.set(x.onde || 'Outros', (m.get(x.onde || 'Outros') || 0) + x.saldo), new Map())].map(([onde, valor]) => ({ tipo: 'investimento', banco: onde, local: onde, valor, inv: true }));
+    const invTot = invPorOnde.reduce((t, x) => t + x.valor, 0);
+    const vazio = !r.totalAteMes && !r.onde.length && !invTot;
     const fut = (r.aGuardar || []).length > 0 && mes > mesAtual;
-    $('#g-total').innerHTML = grande(fut ? r.projetado : (r.totalAteMes || 0));
+    // O previsto do mês já vem ajustado quando parte dele foi cobrir o que passou do orçamento.
+    const corteRes = d.ajuste && d.ajuste.daReserva > 0.004 ? d.ajuste.daReserva : 0;
+    const projetado = Math.round((r.projetado - corteRes) * 100) / 100;
+    $('#g-total').innerHTML = grande((fut ? projetado : (r.totalAteMes || 0)) + invTot);
     $('#g-mes').textContent = r.rendimentoMes > 0.004 && !r.guardadoMes ? `rendeu ${brl.format(r.rendimentoMes)} em ${nomeMes}` : r.guardadoMes ? `${r.guardadoMes > 0 ? '+' : '−'} ${brl.format(Math.abs(r.guardadoMes))} em ${nomeMes}` : '';
-    $('#g-sub').textContent = fut ? `previsto até ${nomeMes}` : vazio ? 'toque aqui para guardar o primeiro valor' : `tudo o que você já guardou até ${nomeMes}` + (r.rendimentoAteMes > 0.004 ? `, com ${brl.format(r.rendimentoAteMes)} de rendimento` : '');
-    const tot = r.onde.filter((x) => x.valor > 0).reduce((t, x) => t + x.valor, 0);
+    $('#g-sub').textContent = fut ? `previsto até ${nomeMes}` : vazio ? 'toque aqui para guardar o primeiro valor' : (invTot ? `reserva ${brl.format(fut ? projetado : (r.totalAteMes || 0))} + investimentos ${brl.format(invTot)}` : `tudo o que você já guardou até ${nomeMes}` + (r.rendimentoAteMes > 0.004 ? `, com ${brl.format(r.rendimentoAteMes)} de rendimento` : ''));
+    const onde = [...r.onde, ...invPorOnde];
+    const tot = onde.filter((x) => x.valor > 0).reduce((t, x) => t + x.valor, 0);
     const cor = (x) => COR_TIPO[x.tipo] || COR_TIPO.outro;
-    const nome = (x) => (x.tipo || x.banco) ? [NOME_TIPO[x.tipo] || '', x.banco || ''].filter(Boolean).join(' · ') : x.local;
-    $('#g-onde').innerHTML = r.onde.length ? '<div class="g-cab">Onde está</div>'
-      + r.onde.map((x) => `<div class="g-lin"><span><i class="g-dot" style="background:${cor(x)}"></i>${esc(nome(x))}</span><b>${brl.format(x.valor)}</b></div>`).join('')
-      + (fut ? `<div class="g-lin g-prev"><span><i class="g-dot"></i>Previsto guardar em ${nomeMes}</span><b>${brl.format((r.aGuardar.find((a) => a.mes === mes) || { valor: 0 }).valor)}</b></div>` : '')
-      + (r.onde.length > 1 && tot ? `<div class="g-pilha">${r.onde.filter((x) => x.valor > 0).map((x) => `<i style="width:${(x.valor / tot) * 100}%;background:${cor(x)}"></i>`).join('')}</div>` : '') : '';
+    const nome = (x) => x.inv ? `Investimentos · ${x.banco}` : (x.tipo || x.banco) ? [NOME_TIPO[x.tipo] || '', x.banco || ''].filter(Boolean).join(' · ') : x.local;
+    $('#g-onde').innerHTML = onde.length ? '<div class="g-cab">Onde está</div>'
+      + onde.map((x) => `<div class="g-lin"><span><i class="g-dot" style="background:${cor(x)}"></i>${esc(nome(x))}</span><b>${brl.format(x.valor)}</b></div>`).join('')
+      + (fut ? `<div class="g-lin g-prev"><span><i class="g-dot"></i>Previsto guardar em ${nomeMes}</span><b>${brl.format(Math.max((r.aGuardar.find((a) => a.mes === mes) || { valor: 0 }).valor - corteRes, 0))}</b></div>` : '')
+      + (onde.length > 1 && tot ? `<div class="g-pilha">${onde.filter((x) => x.valor > 0).map((x) => `<i style="width:${(x.valor / tot) * 100}%;background:${cor(x)}"></i>`).join('')}</div>` : '') : '';
     $('#g-metas').innerHTML = d.metas.filter((m) => m.alvo).map((m) => {
-      const p = Math.max(0, Math.min((fut ? m.projetadoAteMes : m.guardadoAteMes) / m.alvo, 1));
+      const p = Math.max(0, Math.min((fut ? m.projetadoAteMes - (m.id === (r.ultima && r.ultima.meta_id) ? corteRes : 0) : m.guardadoAteMes) / m.alvo, 1));
       return `<div class="g-lin"><span>Meta ${esc(m.nome)}</span><b>${Math.floor(p * 100)}% de ${brl.format(m.alvo)}</b></div><div class="g-barra"><i style="width:${p * 100}%"></i></div>`;
     }).join('');
   }
@@ -1633,21 +1722,33 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     const tReal = d.orcamento.filter((x) => x.orcado).reduce((t, x) => t + x.realizado, 0);
     const semOrc = d.orcamento.filter((x) => !x.orcado && x.realizado).reduce((t, x) => t + x.realizado, 0);
     $('#orc-todas').textContent = orcTodas ? 'Pronto' : 'Editar';
-    const aj = d.ajuste;
-    const nomesCorte = d.orcamento.filter((x) => x.corte > 0.004).map((x) => catDe(x.categoria).nome);
-    const avisoAj = !aj.estouro ? '' : `<div class="aj-aviso">Passou ${brl.format(aj.estouro)} do previsto em alguma categoria. ${aj.deCategorias ? `${brl.format(aj.deCategorias)} saiu do que sobrava em ${nomesCorte.join(', ')}.` : ''} ${aj.daReserva ? `<b>${brl.format(aj.daReserva)} saiu da reserva do mês.</b>` : ''} ${aj.descoberto ? `<b class="neg">${brl.format(aj.descoberto)} ficou sem cobertura.</b>` : ''}</div>`;
+    // Como na planilha: entrou − reserva = o que distribuir; cada categoria mostra limite, gasto e quanto resta.
+    const resPrev = d.reserva.previsto || 0;
+    const paraDist = Math.round((d.caixa.entrou - resPrev) * 100) / 100;
+    const dist = Math.round((paraDist - tOrc) * 100) / 100;
+    const linhaR = (a, b, forte) => `<div class="orc-l${forte ? ' forte' : ''}"><span>${a}</span><b>${b}</b></div>`;
+    const avisoDist = !tOrc || !d.caixa.entrou || Math.abs(dist) < 0.01 ? ''
+      : dist > 0 ? `<div class="aj-aviso"><b>Falta distribuir ${brl.format(dist)}</b> entre as categorias.</div>`
+      : `<div class="aj-aviso"><b class="neg">Os limites passam ${brl.format(-dist)} do que tem para distribuir.</b> Diminua alguma categoria.</div>`;
+    const resta = tOrc - tReal;
     $('#orc-tot').innerHTML = tOrc
-      ? avisoAj + `<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><span>Gasto <b>${brl.format(tReal)}</b> de <b>${brl.format(tOrc)}</b> orçados</span><span>${tReal > tOrc ? `<b class="neg">passou ${brl.format(tReal - tOrc)}</b>` : `sobram <b>${brl.format(tOrc - tReal)}</b>`}</span></div><div class="prog"><i style="width:${Math.min((tReal / tOrc) * 100, 100)}%;background:${corUso(tReal / tOrc)}"></i></div>${semOrc ? `<div style="margin-top:8px">+ ${brl.format(semOrc)} em categorias sem orçamento</div>` : ''}`
-      : 'Ainda não tem orçamento. Escreva ao lado de cada categoria quanto pode gastar no mês.';
-    $('#orc-lista').innerHTML = linhas.map((x) => {
+      ? linhaR('Entrou', brl.format(d.caixa.entrou)) + linhaR('− Reserva prevista', brl.format(resPrev)) + linhaR('Para distribuir', brl.format(paraDist), true) + linhaR('Distribuído nas categorias', brl.format(tOrc)) + avisoDist
+        + `<div class="orc-l forte orc-pode"><span>Pode gastar</span><b class="${d.reserva.livre < 0 ? 'neg' : ''}">${brl.format(d.reserva.livre)}</b></div>`
+        + `<small class="orc-nota">o que ainda resta nos limites${Math.abs(resta - d.reserva.livre) > 0.01 && resta > d.reserva.livre ? ', até o dinheiro que sobra depois da reserva' : ''}${semOrc ? ` · + ${brl.format(semOrc)} em categorias sem limite` : ''}</small>`
+        + (d.ajuste.estouro ? `<div class="aj-aviso">Passou do limite: <b>${brl.format(d.ajuste.estouro)}</b>${semOrc ? ` (${brl.format(semOrc)} em categoria sem limite)` : ''}. ${d.ajuste.deCategorias ? `${brl.format(d.ajuste.deCategorias)} saiu da sobra das outras categorias` : ''}${d.ajuste.deCategorias && d.ajuste.daReserva ? ' e ' : ''}${d.ajuste.daReserva ? `${brl.format(d.ajuste.daReserva)} sai da reserva` : ''}. Os limites abaixo já estão ajustados.</div>` : '')
+      : 'Ainda não tem orçamento. Toque em "Editar" e escreva quanto pode gastar em cada categoria.';
+    $('#orc-lista').innerHTML = (tOrc && !orcTodas ? `<div class="orc-cab"><span>Categoria</span><span>Resta</span></div>` : '') + linhas.map((x) => {
       const k = catDe(x.categoria);
-      const lim = x.ajustado;
-      const p = x.orcado ? x.realizado / x.orcado : 0;
-      const pl = lim ? x.realizado / lim : p;
-      const status = !x.orcado ? (x.realizado ? 'sem orçamento' : 'nada gasto') : x.realizado > lim + 0.004 ? `<span class="neg">passou ${brl.format(x.realizado - lim)}</span>` : (lim - x.realizado < 0.005 ? 'no limite' : `pode gastar mais ${brl.format(lim - x.realizado)}`);
-      const ajTxt = x.corte > 0.004 ? `<small class="aj">limite ajustado: ${brl.format(lim)} (era ${brl.format(x.orcado)})</small>` : x.reforco > 0.004 ? `<small class="aj">limite ajustado: ${brl.format(lim)} (era ${brl.format(x.orcado)}) · recebeu ${brl.format(x.reforco)} das outras</small>` : '';
-      const barra = x.orcado ? `<span class="mini-bar"><i style="width:${Math.min(pl * 100, 100)}%;background:${corUso(pl)}"></i></span>` : '';
-      return `<div class="orc">${tileCat(x.categoria)}<div class="nome"><b>${esc(k.nome)}</b><small>${brl.format(x.realizado)}${x.orcado ? ` de ${brl.format(lim)}` : ''} · ${status}</small>${ajTxt}${barra}</div>${orcTodas ? `<label class="orc-in"><span>R$</span><input type="number" step="0.01" min="0" inputmode="decimal" data-orc="${x.categoria}" value="${x.orcado || ''}" placeholder="0" aria-label="Orçamento de ${esc(k.nome)}"></label>` : `<span class="val num">${x.orcado ? Math.floor(pl * 100 + 1e-9) + "%" : ""}</span>`}</div>`;
+      // Quando algo passou do limite, os limites se ajustam sozinhos: quem sobrou cede, quem passou recebe.
+      const lim = orcTodas || !d.ajuste.estouro ? x.orcado : x.ajustado;
+      const mudou = Math.abs(lim - x.orcado) > 0.004;
+      const r = Math.round((lim - x.realizado) * 100) / 100;
+      const p = lim ? x.realizado / lim : 0;
+      const barra = lim ? `<span class="mini-bar"><i style="width:${Math.min(p * 100, 100)}%;background:${corUso(p)}"></i></span>` : '';
+      const era = mudou ? ` <span class="orc-era">(era ${brl.format(x.orcado)})</span>` : '';
+      const sub = lim ? `gastou ${brl.format(x.realizado)} de ${brl.format(lim)}${era}` : x.realizado ? `gastou ${brl.format(x.realizado)} · sem limite` : 'sem limite';
+      const val = !lim ? '' : `<span class="val num ${r < -0.004 ? 'neg' : r > 0.004 ? 'ok' : ''}">${r < -0.004 ? '− ' : ''}${brl.format(Math.abs(r))}</span>`;
+      return `<div class="orc">${tileCat(x.categoria)}<div class="nome"><b>${esc(k.nome)}</b><small>${sub}</small>${barra}</div>${orcTodas ? `<label class="orc-in"><span>R$</span><input type="number" step="0.01" min="0" inputmode="decimal" data-orc="${x.categoria}" value="${x.orcado || ''}" placeholder="0" aria-label="Limite de ${esc(k.nome)}"></label>` : val}</div>`;
     }).join('') || '<p class="vazio-msg">Nenhum gasto neste mês. Toque em "Editar" para definir o orçamento.</p>';
     $$('[data-orc]').forEach((inp) => inp.addEventListener('change', async () => {
       try { await chamar('/api/orcamento', { method: 'POST', body: JSON.stringify({ mes, categoria: inp.dataset.orc, valor: inp.value }) }); toast(`Orçamento salvo, vale de ${nomeMes} em diante`); carregar(); } catch (e) { toast(e.message); }
@@ -1656,9 +1757,12 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     // Reserva
     const r = d.reserva;
     $('#res-sub').textContent = r.total ? `${brl.format(r.total)} guardados no total` : 'o que você guarda no cofrinho';
-    $('#res-rot').textContent = `Previsto guardar em ${nomeMes}${r.editado ? ' (valor editado)' : ' (10% do que entra)'}`;
-    $('#res-mes').innerHTML = grande(r.previsto);
-    const falta = r.previsto - r.guardadoMes;
+    // Se passou do orçamento, o valor a guardar já vem ajustado; o "Editar" continua mudando o previsto original.
+    const ajR = d.ajuste.daReserva > 0.004;
+    const aGuardar = ajR ? d.ajuste.reservaAjustada : r.previsto;
+    $('#res-rot').textContent = ajR ? `Previsto guardar em ${nomeMes} (ajustado sozinho)` : `Previsto guardar em ${nomeMes}${r.editado ? ' (valor editado)' : ' (10% do que entra)'}`;
+    $('#res-mes').innerHTML = grande(aGuardar);
+    const falta = aGuardar - r.guardadoMes;
     $('#res-min').textContent = r.guardadoMes ? `Já guardado${falta > 0.004 ? ` · falta ${brl.format(falta)}` : ' · meta do mês cumprida'}` : 'Já guardado';
     $('#res-guardado').textContent = brl.format(r.guardadoMes);
     $('#res-guardado').className = r.guardadoMes && falta <= 0.004 ? 'ok' : '';
@@ -1666,11 +1770,53 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     $('#res-confirmar').textContent = `✓ Guardei ${brl.format(falta)}${r.ultima ? ' no ' + (r.ultima.banco ? (NOME_TIPO[r.ultima.tipo] || '').toLowerCase() + ' ' + r.ultima.banco : r.ultima.local) : ''}`.replace('  ', ' ');
     $('#res-livre').textContent = brl.format(r.livre);
     $('#res-aj').hidden = !d.ajuste.daReserva;
-    $('#res-aj').innerHTML = d.ajuste.daReserva ? `Reserva ajustada para <b>${brl.format(d.ajuste.reservaAjustada)}</b>: ${brl.format(d.ajuste.daReserva)} vai cobrir o que passou do orçamento.` : '';
+    $('#res-aj').innerHTML = d.ajuste.daReserva ? `Era <b>${brl.format(r.previsto)}</b>: ${brl.format(d.ajuste.daReserva)} foi cobrir o que passou do orçamento. Se você colocar os gastos nas categorias certas ou gastar menos, ele volta a subir sozinho.` : '';
     $('#res-livre').className = r.livre < 0 ? 'neg' : '';
     const nomeMeta = (id) => { const m = d.metas.find((x) => x.id === id); return m ? m.nome : ''; };
     $('#res-lista').innerHTML = r.doMes.map((x) => `<li><span class="tile t-in">${SVG('<path d="M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.5s2 2.8 5 3.5 5 1.6 5 3.5-2.2 3-5 3-5-1.1-5-3"/>')}</span><span class="nome"><b>${esc(x.local)}</b><small>${x.data.slice(8, 10)}/${x.data.slice(5, 7)}${x.rendimento ? ' · rendimento' : ''}${x.meta_id ? ' · ' + esc(nomeMeta(x.meta_id)) : ''}</small></span><span class="val ${x.valor < 0 ? 'neg' : 'ok'}">${x.valor < 0 ? '− ' : '+ '}${brl.format(Math.abs(x.valor))}</span><button class="icbtn" data-delr="${x.id}" aria-label="Apagar ${esc(x.local)}">${lixo}</button></li>`).join('') || `<li><p class="vazio-msg">Nada guardado em ${nomeMes} ainda.</p></li>`;
     $$('[data-delr]').forEach((b) => b.addEventListener('click', () => apagar(`/api/reservas/${b.dataset.delr}`, b)));
+
+    // Investimentos (separados da reserva)
+    const inv = d.investimentos || [];
+    $('#inv-card').hidden = false;
+    $('#inv-lista').innerHTML = '';
+    $('#inv-total').innerHTML = grande(0);
+    ['#inv-pago-l', '#inv-luc-l', '#inv-mes-l'].forEach((q) => { $(q).hidden = true; });
+    if (inv.length) {
+      const sinal0 = (v) => `<span class="${v < -0.004 ? 'neg' : v > 0.004 ? 'ok' : ''}">${v > 0.004 ? '+ ' : v < -0.004 ? '− ' : ''}${brl.format(Math.abs(v))}</span>`;
+      const comCusto = inv.filter((x) => x.custo !== null);
+      const pago = comCusto.reduce((t, x) => t + x.custo, 0);
+      $('#inv-pago-l').hidden = !comCusto.length;
+      $('#inv-pago').textContent = brl.format(pago) + (comCusto.length < inv.length ? ' *' : '');
+      $('#inv-luc-l').hidden = !comCusto.length;
+      $('#inv-luc').innerHTML = comCusto.length ? sinal0(comCusto.reduce((t, x) => t + x.saldo, 0) - pago) + (comCusto.length < inv.length ? `<small style="display:block;font-weight:400;color:var(--muted)">* falta informar quanto pagou em ${inv.length - comCusto.length}</small>` : '') : '';
+      const sinal = (v) => `<span class="${v < -0.004 ? 'neg' : v > 0.004 ? 'ok' : ''}">${v > 0.004 ? '+ ' : v < -0.004 ? '− ' : ''}${brl.format(Math.abs(v))}</span>`;
+      $('#inv-total').innerHTML = grande(inv.reduce((t, x) => t + x.saldo, 0));
+      const comMes = inv.filter((x) => x.varMes !== null);
+      $('#inv-mes-l').hidden = !comMes.length;
+      $('#inv-mes-rot').textContent = `Rendeu em ${nomeMes}`;
+      $('#inv-mes').innerHTML = comMes.length ? sinal(comMes.reduce((t, x) => t + x.varMes, 0)) : '';
+      const grupos = [...new Set(inv.map((x) => x.onde || 'Outros'))];
+      const ordem = grupos.flatMap((g) => inv.filter((x) => (x.onde || 'Outros') === g));
+      $('#inv-lista').innerHTML = ordem.map((x, i) => {
+        const g = x.onde || 'Outros';
+        const cab = (i === 0 || (ordem[i - 1].onde || 'Outros') !== g) && grupos.length > 1 ? `<li class="inv-grupo"><span class="nome"><b>${esc(g)}</b></span><span class="val">${brl.format(ordem.filter((y) => (y.onde || 'Outros') === g).reduce((t, y) => t + y.saldo, 0))}</span></li>` : '';
+        return cab + linhaInv(x);
+      }).join('');
+      function linhaInv(x) {
+        const det = [x.onde, x.quantidade ? `${String(x.quantidade).replace('.', ',')} ${x.tipo === 'STOCK' || x.tipo === 'REAL_ESTATE_FUND' || x.tipo === 'ETF' ? 'cotas' : 'un.'}${x.preco ? ' · ' + brl.format(x.preco) : ''}` : '', `saldo de ${x.data.slice(8, 10)}/${x.data.slice(5, 7)}`].filter(Boolean).join(' · ');
+        const luc = x.lucro !== null ? `lucro ${sinal(x.lucro)} (pagou ${brl.format(x.custo)})` : `<button class="link" data-invc="${esc(x.id)}">informar quanto pagou</button> para ver o lucro`;
+        const manual = x.id.startsWith('manual-');
+        return `<li><span class="tile t-in">${SVG('<path d="M4 19h16M6 16l4-5 3 3 5-7"/>')}</span><span class="nome"><b>${esc(x.nome)}</b><small>${esc(det)}${manual ? ' · lançado à mão' : ''}</small><small>${luc}${x.lucro !== null || manual ? ` · <button class="link" data-invc="${esc(x.id)}">${manual ? 'editar' : 'mudar'}</button>` : ''}</small></span><span class="val">${brl.format(x.saldo)}</span>${manual ? `<button class="icbtn" data-invd="${esc(x.id)}" aria-label="Apagar ${esc(x.nome)}">${lixo}</button>` : ''}</li>`;
+      }
+      $$('[data-invd]').forEach((b) => b.addEventListener('click', () => apagar(`/api/investimentos/${encodeURIComponent(b.dataset.invd)}`, b)));
+      $$('[data-invc]').forEach((b) => b.addEventListener('click', () => {
+        const x = inv.find((k) => k.id === b.dataset.invc);
+        if (x.id.startsWith('manual-')) return formInv(x);
+        abrirForm(`Quanto pagou em ${x.nome}`, [{ k: 'custo', rot: 'Valor total que você investiu (R$). Deixe vazio para apagar.', tipo: 'number', v: x.custo ?? '', attrs: 'step="0.01" min="0" inputmode="decimal"' }],
+          (v) => chamar(`/api/investimentos/${encodeURIComponent(x.id)}`, { method: 'PUT', body: JSON.stringify(v) }));
+      }));
+    }
 
     // Metas de dinheiro guardado
     $('#metas-lista').innerHTML = d.metas.map((m) => {
@@ -1710,10 +1856,11 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
   });
   $('#res-editar').addEventListener('click', () => {
     const r = dados.reserva;
+    const extra = dados.ajuste.daReserva > 0.004 ? dados.ajuste.daReserva : 0;
     const salvarPrev = (valor) => chamar('/api/reserva-prevista', { method: 'POST', body: JSON.stringify({ mes, valor }) });
     abrirForm('Previsão de guardar no mês', [
-      { k: 'valor', rot: 'Quanto quer guardar neste mês (R$)', tipo: 'number', v: r.previsto, attrs: 'step="0.01" min="0" inputmode="decimal" required' },
-    ], (v) => salvarPrev(v.valor), `<div class="prev-acoes">${r.previsto > 0 ? '<button type="button" class="btn sm ghost" id="prev-zerar">Não guardar este mês</button>' : ''}${r.editado ? `<button type="button" class="btn sm ghost" id="prev-auto">Voltar aos 10% (${brl.format(r.minimo)})</button>` : ''}</div>`);
+      { k: 'valor', rot: 'Quanto quer guardar neste mês (R$)', tipo: 'number', v: Math.round((r.previsto - extra) * 100) / 100, attrs: 'step="0.01" min="0" inputmode="decimal" required' },
+    ], (v) => salvarPrev(Number(v.valor) > 0 ? Math.round((Number(v.valor) + extra) * 100) / 100 : v.valor), `<div class="prev-acoes">${r.previsto > 0 ? '<button type="button" class="btn sm ghost" id="prev-zerar">Não guardar este mês</button>' : ''}${r.editado ? `<button type="button" class="btn sm ghost" id="prev-auto">Voltar aos 10% (${brl.format(r.minimo)})</button>` : ''}</div>`);
     const acao = (id, valor, msg) => { const b = $(id); if (b) b.addEventListener('click', async () => { try { await salvarPrev(valor); $('#dlg2').close(); toast(msg); carregar(); } catch (e) { $('#dlg2-erro').textContent = e.message; } }); };
     acao('#prev-zerar', 0, 'Sem reserva prevista neste mês');
     acao('#prev-auto', null, 'Voltou para os 10%');
@@ -1752,7 +1899,7 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
   // Confirma o previsto do mês de uma vez, no mesmo lugar da última vez.
   $('#res-confirmar').addEventListener('click', async () => {
     const r = dados.reserva;
-    const falta = Math.round((r.previsto - r.guardadoMes) * 100) / 100;
+    const falta = Math.round(((dados.ajuste && dados.ajuste.daReserva > 0.004 ? dados.ajuste.reservaAjustada : r.previsto) - r.guardadoMes) * 100) / 100;
     if (falta <= 0) return;
     const u = r.ultima || {};
     const dt = mes === mesAtual ? `${mesAtual}-${pad(hoje.getDate())}` : `${mes}-01`;
@@ -1791,6 +1938,16 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     ], (v) => chamar('/api/metas', { method: 'POST', body: JSON.stringify({ ...v, id: m ? m.id : undefined }) }));
   }
   $('#add-meta').addEventListener('click', () => formMeta());
+  // Investimento lançado à mão (o que o banco não manda, ex.: Tesouro Selic).
+  function formInv(x) {
+    abrirForm(x ? `Editar ${x.nome}` : 'Novo investimento', [
+      { k: 'nome', rot: 'Nome', v: x ? x.nome : '', attrs: 'required maxlength="80" placeholder="Ex.: Tesouro Selic 2029"' },
+      { k: 'onde', rot: 'Onde está (corretora)', v: x ? x.onde || '' : 'XP / Rico', attrs: 'maxlength="60" placeholder="Ex.: XP / Rico"' },
+      { k: 'saldo', rot: 'Quanto vale hoje (R$)', tipo: 'number', v: x ? x.saldo : '', attrs: 'required step="0.01" min="0" inputmode="decimal"' },
+      { k: 'custo', rot: 'Quanto você investiu (R$, opcional, para o lucro)', tipo: 'number', v: x && x.custo !== null ? x.custo : '', attrs: 'step="0.01" min="0" inputmode="decimal"' },
+    ], (v) => x ? chamar(`/api/investimentos/${encodeURIComponent(x.id)}`, { method: 'PUT', body: JSON.stringify(v) }) : chamar('/api/investimentos', { method: 'POST', body: JSON.stringify(v) }));
+  }
+  $('#add-inv').addEventListener('click', () => formInv());
 
   // ===== Cartoes e faturas =====
   function renderCartoes() {
@@ -1900,15 +2057,42 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     $('#lbl-cartao').hidden = t === 'entrada';
     $('#lbl-ini-fixo').hidden = t !== 'fixo';
     $('#lbl-fim-fixo').hidden = t !== 'fixo';
-    $('#lbl-parcelas').hidden = !div;
+    $('#lbl-parcelas').hidden = !(div || t === 'avulso');
+    $('#lbl-parc-t').textContent = div ? 'Nº de parcelas' : 'Parcelas (1 = à vista)';
+    infoParcelas();
     $('#grp-div').hidden = !div || sem;
     $('#lbl-semplano').hidden = !div;
     $('#lbl-dia').hidden = !(t === 'fixo' || (div && !sem));
     $('#lbl-nota').hidden = !div;
-    $('#lbl-valor').textContent = div ? 'Valor da parcela (R$)' : 'Valor (R$)';
+    $('#lbl-valor').textContent = div ? 'Valor da parcela (R$)' : t === 'avulso' ? 'Valor total (R$)' : 'Valor (R$)';
     $('#dlg-desc').placeholder = { entrada: 'Ex.: Salário, Pix do cliente', avulso: 'Ex.: Farmácia, mercado', fixo: 'Ex.: Condomínio, Internet', divida: 'Ex.: Empréstimo, acordo do cartão' }[t];
   }
   $$('#dlg-tipo button').forEach((b) => b.addEventListener('click', () => setTipo(b.dataset.t)));
+  // Gasto parcelado: vira um parcelamento, com a 1ª parcela na fatura certa do cartão.
+  const nParc = () => Math.max(1, Math.floor(Number($('#dlg-parcelas').value) || 1));
+  function faturaDaCompra(data, k) {
+    const m0 = data.slice(0, 7);
+    if (!k || !k.fechamento) return m0;
+    const fecha = Number(data.slice(8, 10)) < k.fechamento ? m0 : somarMeses(m0, 1);
+    const outro = k.vencimento ? k.vencimento <= k.fechamento : k.fechamento >= 20;
+    return outro ? somarMeses(fecha, 1) : fecha;
+  }
+  function planoParcelas() {
+    const n = nParc(), total = Number(String($('#dlg-valor').value).replace(',', '.')) || 0;
+    const parcela = Math.floor((total / n) * 100) / 100;
+    const primeira = Math.round((total - parcela * (n - 1)) * 100) / 100;
+    const sel = $('#dlg-cartao').value, k = sel && !sel.startsWith('f:') && dados ? dados.cartoes.find((c) => String(c.id) === sel) : null;
+    const data = $('#dlg-data').value || `${mes}-01`;
+    return { n, total, parcela, primeira, inicio: faturaDaCompra(data, k), data };
+  }
+  function infoParcelas() {
+    const el = $('#dlg-parc-info');
+    if (tipo !== 'avulso' || nParc() < 2) { el.hidden = true; return; }
+    const p = planoParcelas();
+    el.hidden = false;
+    el.textContent = p.total ? `${p.n}x de ${brl.format(p.parcela)}${p.primeira !== p.parcela ? ` (a 1ª de ${brl.format(p.primeira)})` : ''} · 1ª parcela em ${MESES[Number(p.inicio.slice(5, 7)) - 1].toLowerCase()}/${p.inicio.slice(2, 4)} · fica em Dívidas` : 'Preencha o valor total da compra.';
+  }
+  ['#dlg-parcelas', '#dlg-valor', '#dlg-data', '#dlg-cartao'].forEach((q) => { $(q).addEventListener('input', infoParcelas); $(q).addEventListener('change', infoParcelas); });
   $('#dlg-semplano').addEventListener('change', () => setTipo(tipo));
   function ajustarConta(t) {
     const sel = $('#dlg-cartao').value;
@@ -1987,6 +2171,13 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     } else if (tipo === 'entrada') {
       url = '/api/entradas';
       corpo = { descricao: $('#dlg-desc').value, valor, data: $('#dlg-data').value };
+    } else if (nParc() > 1) {
+      const pl = planoParcelas();
+      url = '/api/parcelamentos';
+      corpo = {
+        descricao: $('#dlg-desc').value, valor_parcela: pl.parcela, valor_primeira: pl.primeira !== pl.parcela ? pl.primeira : null,
+        parcelas: pl.n, inicio: pl.inicio, data_compra: pl.data, dia: null, nota: '', categoria, auto_categoria: true, cartao_id, forma, conta,
+      };
     } else {
       url = '/api/avulsos';
       corpo = { descricao: $('#dlg-desc').value, valor, categoria: categoria || undefined, data: $('#dlg-data').value, cartao_id, forma, conta };

@@ -241,7 +241,7 @@ Por enquanto lê **uma conta corrente** (não lê as compras do cartão de créd
 ```bash
 npx wrangler secret put PLUGGY_CLIENT_ID
 npx wrangler secret put PLUGGY_CLIENT_SECRET
-npx wrangler secret put PLUGGY_ITEM_ID
+npx wrangler secret put PLUGGY_ITEM_ID   # um por banco; vários separados por vírgula
 ```
 
 Em **Ajustes** aparece o status e o botão **Sincronizar agora**. A primeira vez puxa os últimos 15 dias.

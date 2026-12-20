@@ -39,15 +39,21 @@ describe("ajustarOrcamento", () => {
     expect(r.resumo).toMatchObject({ estouro: 30, deCategorias: 30, daReserva: 0, reservaAjustada: 500 });
     expect(r.orcamento.find((x: { categoria: string }) => x.categoria === "transporte")!.ajustado).toBe(77.5);
     expect(r.orcamento.find((x: { categoria: string }) => x.categoria === "lazer")!.ajustado).toBe(92.5);
-    expect(r.livre).toBe(500);
+    expect(r.livre).toBe(50);
   });
-  it("sem folga, o resto sai da reserva", () => {
-    const r = ajustarOrcamento([
-      { categoria: "mercado", orcado: 100, realizado: 150 },
-      { categoria: "lazer", orcado: 100, realizado: 90 },
-      { categoria: "outros", orcado: 0, realizado: 20 },
-    ], 200, 300);
+  const linhas = () => [
+    { categoria: "mercado", orcado: 100, realizado: 150 },
+    { categoria: "lazer", orcado: 100, realizado: 90 },
+    { categoria: "outros", orcado: 0, realizado: 20 },
+  ];
+  it("limites todos usados: pode gastar zera e o resto sai da reserva", () => {
+    const r = ajustarOrcamento(linhas(), 200, 300);
     expect(r.resumo).toMatchObject({ estouro: 70, deCategorias: 10, daReserva: 60, reservaAjustada: 140, descoberto: 0 });
-    expect(r.livre).toBe(160);
+    expect(r.livre).toBe(0);
+  });
+  it("pode gastar é o que resta dos limites, até o dinheiro que sobra", () => {
+    const l = [{ categoria: "mercado", orcado: 300, realizado: 100 }, { categoria: "lazer", orcado: 100, realizado: 50 }];
+    expect(ajustarOrcamento(l, 200, 1000).livre).toBe(250);
+    expect(ajustarOrcamento(l, 200, 300).livre).toBe(100);
   });
 });

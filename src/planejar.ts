@@ -40,7 +40,9 @@ export function competenciaCom(cartoes: CartaoDias[]) {
 export const entradaFixaAtiva = (x: EntradaFixa, mes: string) => (!x.inicio || x.inicio <= mes) && (!x.fim || x.fim >= mes);
 
 // Ajuste automático: o que passou do orçado numa categoria (ou foi gasto em categoria sem orçamento)
-// sai da folga das outras, proporcional ao que sobra em cada uma. Se não houver folga, sai da reserva do mês.
+// sai da folga das outras, proporcional ao que sobra em cada uma. Sem folga, sai da reserva do mês.
+// "Pode gastar" = o que ainda resta do limite das categorias (zera quando todos os limites foram usados),
+// sem passar do dinheiro que sobra depois de guardar.
 type LinhaOrc = { categoria: string; orcado: number; realizado: number };
 export function ajustarOrcamento(linhas: LinhaOrc[], reservaMes: number, sobra: number) {
   const arred = (n: number) => Math.round(n * 100) / 100;
@@ -48,8 +50,9 @@ export function ajustarOrcamento(linhas: LinhaOrc[], reservaMes: number, sobra: 
   const folgaDe = (x: LinhaOrc) => (x.orcado > 0 ? Math.max(x.orcado - x.realizado, 0) : 0);
   const folga = linhas.reduce((t, x) => t + folgaDe(x), 0);
   const deCategorias = Math.min(estouro, folga);
-  const daReserva = Math.min(Math.max(estouro - deCategorias, 0), Math.max(reservaMes, 0));
-  // Parte do estouro que foi coberta (pelas sobras das outras categorias e pela reserva).
+  const resto = Math.max(estouro - deCategorias, 0);
+  const daReserva = Math.min(resto, Math.max(reservaMes, 0));
+  // Parte do estouro que foi coberta (sobras das outras categorias e reserva).
   const cobertura = estouro > 0 ? (deCategorias + daReserva) / estouro : 0;
   const orcamento = linhas.map((x) => {
     const corte = folga > 0 ? (folgaDe(x) / folga) * deCategorias : 0;
@@ -59,8 +62,9 @@ export function ajustarOrcamento(linhas: LinhaOrc[], reservaMes: number, sobra: 
   const reservaAjustada = arred(reservaMes - daReserva);
   return {
     orcamento,
-    resumo: { estouro: arred(estouro), deCategorias: arred(deCategorias), daReserva: arred(daReserva), reservaAjustada, descoberto: arred(Math.max(estouro - deCategorias - daReserva, 0)) },
-    livre: arred(sobra - reservaAjustada),
+    resumo: { estouro: arred(estouro), deCategorias: arred(deCategorias), daReserva: arred(daReserva), reservaAjustada, descoberto: arred(Math.max(resto - daReserva, 0)) },
+    // Sem orçamento cadastrado, vale a conta antiga: sobra menos o que vai guardar.
+    livre: linhas.some((x) => x.orcado > 0) ? arred(Math.max(Math.min(folga - deCategorias, sobra - reservaAjustada), 0)) : arred(sobra - reservaAjustada),
   };
 }
 
@@ -357,7 +361,7 @@ export async function apiPlanejar(req: Request, env: Db, p: string, metodo: stri
   }
   const delRes = p.match(/^\/api\/reservas\/(\d+)$/);
   if (delRes && metodo === "DELETE") {
-    await env.DB.prepare("DELETE FROM reservas WHERE id = ?").bind(Number(delRes[1])).run();
+    await env.DB.batch([env.DB.prepare("INSERT OR IGNORE INTO ignorados_banco (externo) SELECT externo FROM reservas WHERE id = ? AND externo IS NOT NULL AND externo NOT LIKE 'rend-%'").bind(Number(delRes[1])), env.DB.prepare("DELETE FROM reservas WHERE id = ?").bind(Number(delRes[1]))]);
     return ok();
   }
 

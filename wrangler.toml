@@ -10,10 +10,10 @@ NOME = "Você"
 # Ele abre a IA, que lança no Caixa pelo conector (veja o README).
 IA = "claude"
 
-# Puxa as transações do banco (Meu Pluggy) às 08h e às 19h de Brasília.
+# Puxa as transações do banco (Meu Pluggy) às 08h, 13h e 19h de Brasília.
 # Sem as chaves da Pluggy, não faz nada.
 [triggers]
-crons = ["0 11 * * *", "0 22 * * *"]
+crons = ["0 11 * * *", "0 16 * * *", "0 22 * * *"]
 
 # Workers AI: transcreve o áudio do assistente (Whisper).
 [ai]

@@ -219,6 +219,7 @@ export async function executar(nome: string, input: any, env: AssistEnv, resumir
 
   if (nome === "apagar_lancamento") {
     const tabela = input.tipo === "entrada" ? "entradas" : "avulsos";
+    await env.DB.prepare(`INSERT OR IGNORE INTO ignorados_banco (externo) SELECT externo FROM ${tabela} WHERE id = ? AND externo IS NOT NULL`).bind(Number(input.id)).run().catch(() => null);
     const r = await env.DB.prepare(`DELETE FROM ${tabela} WHERE id = ?`).bind(Number(input.id)).run();
     if (!r.meta.changes) return "Não achei esse lançamento.";
     feitos.push({ tipo: "apagado", texto: `${input.tipo === "entrada" ? "Entrada" : "Gasto"} apagado` });
