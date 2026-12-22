@@ -22,6 +22,19 @@ describe("calcular", () => {
     expect(c.aPagar).toBe(1500);
   });
 
+  it("conta paga com a reserva não derruba a sobra do mês", () => {
+    const c = calcular(
+      [{ id: 1, grupo: "pessoal", item: "Assinatura anual", valor: 900, dia: null, exemplo: 0, anual: 1, inicio: "2027-01", res_parcelas: 12, res_inicio: "2027-03" }],
+      [{ id: 1, data: "2027-01-03", grupo: "pessoal", descricao: "Farmácia", valor: 100 }],
+      [{ id: 1, data: "2027-01-05", descricao: "Salário", valor: 500 }],
+      [],
+    );
+    expect(c.saiu).toBe(1000);
+    expect(c.daReserva).toBe(900);
+    expect(c.sobra).toBe(400);
+    expect(c.aPagar).toBe(900);
+  });
+
   it("parcela do mes, primeira diferente e o que falta", () => {
     const p = { id: 1, descricao: "Acordo do cartão", valor_parcela: 100, valor_primeira: 600, parcelas: 60, inicio: "2026-12", dia: 20, nota: null };
     expect(parcelaDoMes(p, "2026-11")).toBeNull();
@@ -60,5 +73,19 @@ describe("categorizar", () => {
     expect(categorizar("Combustível")).toBe("transporte");
     expect(categorizar("Coisa nova", "operacao")).toBe("trabalho");
     expect(categorizar("Coisa nova")).toBe("outros");
+  });
+});
+
+import { encerrarEm } from "./calc";
+describe("encerrarEm (apagar conta fixa)", () => {
+  const c = { id: 1, grupo: "pessoal" as const, item: "Assinatura", valor: 50, dia: null, exemplo: 0, inicio: "2026-10" };
+  it("mantém até o último mês pago", () => {
+    expect(encerrarEm(c, ["2026-11", "2026-12", "2026-10"])).toBe("2026-12");
+    expect(encerrarEm({ ...c, fim: "2027-06" }, ["2026-12"])).toBe("2026-12");
+  });
+  it("apaga de vez se nunca foi paga ou se já tinha terminado", () => {
+    expect(encerrarEm(c, [])).toBeNull();
+    expect(encerrarEm({ ...c, inicio: "2027-01" }, ["2026-12"])).toBeNull();
+    expect(encerrarEm({ ...c, fim: "2026-12" }, ["2026-11", "2026-12", "2027-01"])).toBeNull();
   });
 });

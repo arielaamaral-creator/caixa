@@ -2,6 +2,7 @@
 // o Claude conversa, tira duvida com os numeros do app e lanca/marca coisas via ferramentas.
 import Anthropic from "@anthropic-ai/sdk";
 import { CATEGORIAS, categoriaValida, categorizar, grupoDa } from "./calc";
+import { parecido } from "./pluggy";
 
 export type AssistEnv = {
   DB: D1Database;
@@ -93,8 +94,9 @@ export const FERRAMENTAS: Anthropic.Beta.BetaTool[] = [
         cartao: { type: ["string", "null"], description: "Nome do cartão de crédito usado, igual à lista de cartões. null se não foi no crédito ou não se sabe." },
         forma: { anyOf: [{ type: "string", enum: ["pix", "debito", "boleto"] }, { type: "null" }], description: "Quando não foi no cartão de crédito. null se não se sabe." },
         conta: { type: ["string", "null"], description: "Banco/conta de onde saiu o dinheiro no Pix, débito ou boleto (ex.: PicPay). null se não se sabe." },
+        mesmo_assim: { type: ["boolean", "null"], description: "true só se a pessoa confirmou que é outro lançamento igual, e não o mesmo repetido. Normalmente null." },
       },
-      required: ["descricao", "valor", "data", "categoria", "cartao", "forma", "conta"],
+      required: ["descricao", "valor", "data", "categoria", "cartao", "forma", "conta", "mesmo_assim"],
       additionalProperties: false,
     },
     strict: true,
@@ -108,8 +110,9 @@ export const FERRAMENTAS: Anthropic.Beta.BetaTool[] = [
         descricao: { type: "string" },
         valor: { type: "number", description: "Em reais, maior que zero" },
         data: { type: "string", description: "AAAA-MM-DD" },
+        mesmo_assim: { type: ["boolean", "null"], description: "true só se a pessoa confirmou que é outro lançamento igual, e não o mesmo repetido. Normalmente null." },
       },
-      required: ["descricao", "valor", "data"],
+      required: ["descricao", "valor", "data", "mesmo_assim"],
       additionalProperties: false,
     },
     strict: true,
@@ -143,6 +146,11 @@ export const FERRAMENTAS: Anthropic.Beta.BetaTool[] = [
 ];
 
 const brl = (v: number) => new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
+// Já existe um lançamento igual? Mesmo valor no mesmo dia, ou no dia vizinho com nome parecido (à mão ou vindo do banco).
+export async function jaLancado(env: { DB: D1Database }, tabela: "avulsos" | "entradas", data: string, descricao: string, valor: number): Promise<{ id: number; data: string; descricao: string } | null> {
+  const xs = (await env.DB.prepare(`SELECT id, data, descricao FROM ${tabela} WHERE abs(valor - ?) < 0.005 AND data BETWEEN date(?, '-1 day') AND date(?, '+1 day') ORDER BY id DESC`).bind(valor, data, data).all<{ id: number; data: string; descricao: string }>()).results;
+  return xs.find((x) => x.data === data || parecido(x.descricao, descricao) > 0) ?? null;
+}
 const sem = (t: string) => t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
 export async function executar(nome: string, input: any, env: AssistEnv, resumir: Resumidor, feitos: Feito[]): Promise<string> {
@@ -175,6 +183,8 @@ export async function executar(nome: string, input: any, env: AssistEnv, resumir
     const descricao = String(input.descricao || "").trim().slice(0, 80);
     const valor = Number(input.valor);
     if (!descricao || !DATA.test(String(input.data)) || !Number.isFinite(valor) || valor <= 0 || valor > 1e7) return "Dados inválidos: preciso de descrição, valor maior que zero e data AAAA-MM-DD.";
+    const igual = input.mesmo_assim === true ? null : await jaLancado(env, nome === "lancar_entrada" ? "entradas" : "avulsos", input.data, descricao, valor);
+    if (igual) return `NÃO lancei: já existe "${igual.descricao}" de ${brl(valor)} em ${igual.data} (id ${igual.id}). Avise a pessoa e pergunte se é outro lançamento. Só repita com mesmo_assim = true se ela confirmar.`;
     if (nome === "lancar_entrada") {
       const r = await env.DB.prepare("INSERT INTO entradas (data, descricao, valor) VALUES (?, ?, ?)").bind(input.data, descricao, valor).run();
       const id = Number(r.meta.last_row_id);

@@ -190,3 +190,8 @@ ALTER TABLE parcelamentos ADD COLUMN revisar INTEGER DEFAULT 0;
 CREATE TABLE IF NOT EXISTS estornos_banco (externo TEXT PRIMARY KEY, data TEXT, valor REAL, texto TEXT, apagado TEXT, quando TEXT);
 -- Categoria que você escolheu para um nome (para os próximos do banco).
 CREATE TABLE IF NOT EXISTS cat_aprendida (chave TEXT PRIMARY KEY, categoria TEXT NOT NULL);
+
+-- Conta fixa anual e conta paga com a reserva (devolvida em parcelas no "previsto guardar").
+ALTER TABLE custos ADD COLUMN anual INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE custos ADD COLUMN res_parcelas INTEGER;
+ALTER TABLE custos ADD COLUMN res_inicio TEXT;

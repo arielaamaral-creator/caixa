@@ -13,7 +13,7 @@ export async function enviarResumo(env: EmailEnv, para: string, d: any, link: st
   const nome = nomeDoMes(d.mes);
   const c = d.caixa || {}, rs = d.reserva || {};
   // Números do mês e as categorias onde o dinheiro mais foi.
-  const caixas = [["Entrou", c.entrou || 0, "#10b981"], ["Saiu", c.saiu || 0, "#1c1917"], [(c.sobra || 0) >= 0 ? "Sobrou" : "Faltou", Math.abs(c.sobra || 0), (c.sobra || 0) >= 0 ? "#10b981" : "#f43f5e"], ["Guardou", rs.guardadoMes || 0, "#8b5cf6"]] as [string, number, string][];
+  const caixas = [["Entrou", c.entrou || 0, "#10b981"], ["Saiu", (c.saiu || 0) - (c.daReserva || 0), "#1c1917"], [(c.sobra || 0) >= 0 ? "Sobrou" : "Faltou", Math.abs(c.sobra || 0), (c.sobra || 0) >= 0 ? "#10b981" : "#f43f5e"], ["Guardou", rs.guardadoMes || 0, "#8b5cf6"]] as [string, number, string][];
   const numeros = `<table role="presentation" width="100%" style="border-collapse:collapse;margin:4px 0 16px"><tr>${caixas.map(([t, val, cr]) => `<td style="width:25%;padding:8px 4px;background:#f4f3f1;border-radius:12px;text-align:center"><div style="font-size:11px;color:#78716c;text-transform:uppercase;letter-spacing:.04em">${t}</div><div style="font-size:14px;font-weight:700;color:${cr};white-space:nowrap">${brl(val)}</div></td>`).join('<td style="width:6px"></td>')}</tr></table>`;
   const cats = ((d.orcamento || []) as { categoria: string; orcado: number; realizado: number }[]).filter((x) => x.realizado > 0).sort((a, b) => b.realizado - a.realizado).slice(0, 6);
   const nomeCat = (id: string) => (CATEGORIAS.find((k) => k.id === id) || { nome: id }).nome;

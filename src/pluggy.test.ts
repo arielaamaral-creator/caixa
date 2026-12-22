@@ -25,3 +25,18 @@ describe("pagamento de fatura", () => {
     }
   });
 });
+
+import { cobertosNaMao } from "./pluggy";
+describe("cobertosNaMao", () => {
+  const manuais = [{ data: "2026-12-01", valor: 300, banco: "PicPay" }];
+  const ap = (id: string, data: string, valor: number, sinal: 1 | -1 = 1) => ({ id, data, valor, banco: "PicPay", sinal });
+  it("um lançamento à mão cobre os depósitos próximos que somam o valor", () => {
+    expect([...cobertosNaMao(manuais, [ap("a", "2026-12-02", 100), ap("b", "2026-12-04", 200)])]).toEqual(["a", "b"]);
+  });
+  it("não engole um depósito de semanas depois", () => {
+    expect(cobertosNaMao(manuais, [ap("c", "2026-12-22", 50)]).size).toBe(0);
+  });
+  it("não mistura retirada com depósito", () => {
+    expect(cobertosNaMao(manuais, [ap("d", "2026-12-02", 50, -1)]).size).toBe(0);
+  });
+});

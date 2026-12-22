@@ -47,9 +47,16 @@ describe("ajustarOrcamento", () => {
     { categoria: "outros", orcado: 0, realizado: 20 },
   ];
   it("limites todos usados: pode gastar zera e o resto sai da reserva", () => {
-    const r = ajustarOrcamento(linhas(), 200, 300);
-    expect(r.resumo).toMatchObject({ estouro: 70, deCategorias: 10, daReserva: 60, reservaAjustada: 140, descoberto: 0 });
+    const r = ajustarOrcamento(linhas(), 200, 140);
+    expect(r.resumo).toMatchObject({ estouro: 70, deCategorias: 10, deSobra: 0, daReserva: 60, reservaAjustada: 140, descoberto: 0 });
     expect(r.livre).toBe(0);
+  });
+  it("dinheiro sem destino volta para a reserva, até o valor planejado", () => {
+    const parte = ajustarOrcamento(linhas(), 200, 170);
+    expect(parte.resumo).toMatchObject({ deSobra: 30, daReserva: 30, reservaAjustada: 170 });
+    expect(parte.livre).toBe(0);
+    const tudo = ajustarOrcamento(linhas(), 200, 300);
+    expect(tudo.resumo).toMatchObject({ deSobra: 60, daReserva: 0, reservaAjustada: 200 });
   });
   it("pode gastar é o que resta dos limites, até o dinheiro que sobra", () => {
     const l = [{ categoria: "mercado", orcado: 300, realizado: 100 }, { categoria: "lazer", orcado: 100, realizado: 50 }];

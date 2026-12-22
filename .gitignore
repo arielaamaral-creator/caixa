@@ -6,3 +6,6 @@ node_modules/
 # Sua configuração pessoal (nome e id do banco): não vai pro GitHub
 wrangler.meu.toml
 migracao-planejamento.sql
+
+# Chave da Cloudflare só deste projeto: nunca vai pro GitHub
+.env

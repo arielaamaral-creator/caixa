@@ -1,7 +1,7 @@
 // Conta do mes, tudo lancado na mao (ou importado do extrato):
 // o que entrou menos contas fixas, parcelas de dividas e gastos avulsos. Em reais.
 
-export type Custo = { id: number; grupo: "operacao" | "pessoal"; item: string; valor: number; dia: number | null; exemplo: number; inicio?: string | null; fim?: string | null; pago?: boolean; categoria?: string | null; cartao_id?: number | null };
+export type Custo = { id: number; grupo: "operacao" | "pessoal"; item: string; valor: number; dia: number | null; exemplo: number; inicio?: string | null; fim?: string | null; pago?: boolean; categoria?: string | null; cartao_id?: number | null; anual?: number | null; res_parcelas?: number | null; res_inicio?: string | null };
 export type Avulso = { id: number; data: string; grupo: "operacao" | "pessoal"; descricao: string; valor: number; categoria?: string | null; cartao_id?: number | null };
 export type Entrada = { id: number; data: string; descricao: string; valor: number };
 
@@ -20,7 +20,8 @@ export type Caixa = {
   dividas: number;
   avulsos: number;
   saiu: number;
-  sobra: number;
+  sobra: number;     // entrou - saiu, sem descontar o que foi pago com dinheiro da reserva
+  daReserva: number; // contas do mes pagas com a reserva (a devolucao entra depois, no previsto guardar)
   pago: number;      // contas fixas e parcelas ja marcadas pagas + avulsos (avulso ja e gasto feito)
   aPagar: number;    // contas fixas e parcelas ainda abertas
 };
@@ -54,6 +55,14 @@ export function restante(p: Parcelamento, pagas: number): number {
   return Math.max(total - pagoAte, 0);
 }
 
+// Ao apagar uma conta fixa: em que mês ela deve terminar para os meses já pagos continuarem contando.
+// null = apaga de vez (nunca foi paga, ou já tinha terminado nesse mês e a pessoa apagou de novo).
+export function encerrarEm(c: Custo, mesesPagos: string[]): string | null {
+  const ultimo = mesesPagos.filter((m) => custoNoMes(c, m)).sort().pop();
+  if (!ultimo || (c.fim && c.fim <= ultimo)) return null;
+  return ultimo;
+}
+
 export function calcular(custos: Custo[], avulsos: Avulso[], entradas: Entrada[], parcelas: ParcelaMes[]): Caixa {
   const soma = <T>(xs: T[], fn: (x: T) => number) => xs.reduce((s, x) => s + fn(x), 0);
   const entrou = soma(entradas, (e) => e.valor);
@@ -61,8 +70,9 @@ export function calcular(custos: Custo[], avulsos: Avulso[], entradas: Entrada[]
   const dividas = soma(parcelas, (p) => p.valor);
   const av = soma(avulsos, (a) => a.valor);
   const saiu = fixas + dividas + av;
+  const daReserva = soma(custos.filter((c) => Number(c.res_parcelas) > 0), (c) => c.valor);
   const pago = soma(custos.filter((c) => c.pago), (c) => c.valor) + soma(parcelas.filter((p) => p.pago), (p) => p.valor) + av;
-  return { entrou, fixas, dividas, avulsos: av, saiu, sobra: entrou - saiu, pago, aPagar: saiu - pago };
+  return { entrou, fixas, dividas, avulsos: av, saiu, sobra: entrou - saiu + daReserva, daReserva, pago, aPagar: saiu - pago };
 }
 
 // Categorias dos gastos avulsos. `evitavel` = entra no "dava pra economizar" do fechamento.
@@ -112,4 +122,19 @@ export function categorizar(descricao: string, grupo?: string): CategoriaId {
   const d = descricao.toLowerCase();
   for (const [id, re] of REGRAS) if (re.test(d)) return id;
   return grupo === "operacao" ? "trabalho" : "outros";
+}
+
+// Conta fixa vale no mês? Anual: só no mês de "inicio" e a cada 12 meses depois.
+export function custoNoMes(c: { inicio?: string | null; fim?: string | null; anual?: number | null }, m: string): boolean {
+  if (c.inicio && c.inicio > m) return false;
+  if (c.fim && c.fim < m) return false;
+  if (c.anual) return !!c.inicio && mesesEntre(c.inicio, m) % 12 === 0;
+  return true;
+}
+// Conta paga com dinheiro da reserva: quanto volta para a reserva em cada mês da devolução.
+export function devolucaoNoMes(c: { valor: number; res_parcelas?: number | null; res_inicio?: string | null }, m: string): number {
+  const n = Number(c.res_parcelas) || 0;
+  if (n < 1 || !c.res_inicio) return 0;
+  const i = mesesEntre(c.res_inicio, m);
+  return i >= 0 && i < n ? Math.round((c.valor / n) * 100) / 100 : 0;
 }

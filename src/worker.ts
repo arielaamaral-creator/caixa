@@ -1,11 +1,11 @@
-import { calcular, parcelaDoMes, restante, mesesEntre, categorizar, categoriaValida, grupoDa, CATEGORIAS, type Avulso, type Custo, type Entrada, type Parcelamento } from "./calc";
+import { calcular, custoNoMes, encerrarEm, parcelaDoMes, restante, mesesEntre, categorizar, categoriaValida, grupoDa, CATEGORIAS, type Avulso, type Custo, type Entrada, type Parcelamento } from "./calc";
 import { pagina, ENTRAR } from "./pagina";
 import { mcp } from "./mcp";
-import { conversar, transcrever, hojeSP, type Imagem } from "./assistente";
+import { conversar, transcrever, hojeSP, jaLancado, type Imagem } from "./assistente";
 import { veredito } from "./veredito";
 import { enviarResumo } from "./email";
 import { sincronizar, chaveCat } from "./pluggy";
-import { extras, apiPlanejar, catDoCusto, cartaoOuNulo, formaOuNula, contaOuNula, competenciaCom, entradaFixaAtiva, type CartaoDias, type EntradaFixa } from "./planejar";
+import { extras, apiPlanejar, catDoCusto, catDaParcela, cartaoOuNulo, formaOuNula, contaOuNula, competenciaCom, entradaFixaAtiva, type CartaoDias, type EntradaFixa } from "./planejar";
 import ICONE_192 from "./icones/icone-192.png";
 import ICONE_512 from "./icones/icone-512.png";
 import ICONE_APPLE from "./icones/apple-touch-icon.png";
@@ -81,20 +81,25 @@ async function moverOrcamento(env: Env, cat: string, desde: string, delta: numbe
   await env.DB.prepare("UPDATE orcamento SET valor = MAX(0, ROUND(valor + ?, 2)) WHERE categoria = ? AND mes >= ?").bind(delta, cat, desde).run();
 }
 const mesSeguinte = (m: string) => { const [y, n] = m.split("-").map(Number); return n === 12 ? `${y + 1}-01` : `${y}-${String(n + 1).padStart(2, "0")}`; };
-// Para cada período da conta que mudou de categoria, tira o valor da antiga e põe na nova (do mês atual em diante).
+// A conta fixa faz parte do limite da categoria: ao criar, apagar, mudar valor, período ou categoria,
+// o limite acompanha (só do mês atual em diante; meses passados ficam como estavam).
 async function orcamentoSegue(env: Env, antes: Custo[], depois: Custo[]) {
   const agora = hojeSP().slice(0, 7);
-  for (const a of antes) {
-    const d = depois.find((x) => x.id === a.id);
-    if (!d) continue;
-    const de = catDoCusto(a), para = catDoCusto(d);
-    if (de === para) continue;
-    const ini = [a.inicio || agora, agora].sort()[1];
-    if (a.fim && a.fim < ini) continue;
-    const v = Number(d.valor) || 0;
-    await moverOrcamento(env, de, ini, -v);
-    await moverOrcamento(env, para, ini, v);
-    if (a.fim) { const fimMais = mesSeguinte(a.fim); await moverOrcamento(env, de, fimMais, v); await moverOrcamento(env, para, fimMais, -v); }
+  const deltas = new Map<string, number>(); // "categoria|mes" -> quanto somar desse mês em diante
+  const marcar = (c: Custo, sinal: number) => {
+    if (c.anual) return;
+    const ini = [c.inicio || agora, agora].sort()[1];
+    if (c.fim && c.fim < ini) return;
+    const v = (Number(c.valor) || 0) * sinal, cat = catDoCusto(c);
+    const k1 = `${cat}|${ini}`; deltas.set(k1, (deltas.get(k1) || 0) + v);
+    if (c.fim) { const k2 = `${cat}|${mesSeguinte(c.fim)}`; deltas.set(k2, (deltas.get(k2) || 0) - v); }
+  };
+  antes.forEach((c) => marcar(c, -1));
+  depois.forEach((c) => marcar(c, 1));
+  for (const [k, v] of [...deltas].sort((a, b) => a[0].localeCompare(b[0]))) {
+    if (Math.abs(v) < 0.005) continue;
+    const [cat, m] = k.split("|");
+    await moverOrcamento(env, cat, m, Math.round(v * 100) / 100);
   }
 }
 const mesAnterior = (m: string) => { const [y, mm] = m.split("-").map(Number); const d = new Date(Date.UTC(y, mm - 2, 1)); return d.toISOString().slice(0, 7); };
@@ -174,14 +179,14 @@ async function resumo(env: Env, mes: string) {
   const comoEntrada = (m: string) => (x: EntradaFixa): Entrada => ({ id: -x.id, data: `${m}-${String(x.dia ?? 1).padStart(2, "0")}`, descricao: x.descricao, valor: x.valor });
   const pagosSet = new Set(pagos.results.map((p) => p.custo_id));
   // Conta fixa com `inicio` so entra a partir daquele mes.
-  const ativa = (c: Custo, m: string) => (!c.inicio || c.inicio <= m) && (!c.fim || c.fim >= m);
+  const ativa = (c: Custo, m: string) => custoNoMes(c, m);
   const custosTodos = custos.results.map((c) => ({ ...c, pago: pagosSet.has(c.id) }));
   const listaCustos = custosTodos.filter((c) => ativa(c, mes));
   const pagasDe = (id: number) => pagosParc.results.filter((x) => x.parc_id === id);
   const parcelasMes = parcs.results
     .map((p) => doMes(p, mes))
     .filter((x): x is NonNullable<typeof x> => x !== null)
-    .map((x) => ({ ...x, pago: pagasDe(x.id).some((k) => k.mes === mes) }));
+    .map((x) => { const p = parcs.results.find((k) => k.id === x.id)!; return { ...x, pago: pagasDe(x.id).some((k) => k.mes === mes), categoria: catDaParcela(p), cartao_id: p.cartao_id ?? null, forma: (p as any).forma ?? null, data_compra: p.data_compra ?? null, inicio: p.inicio }; });
   // Lista de dividas: quantas parcelas ja foram marcadas pagas e quanto falta.
   const dividas = parcs.results.map((p) => {
     const marcadas = pagasDe(p.id).filter((k) => p.inicio && mesesEntre(p.inicio, k.mes) >= 0 && mesesEntre(p.inicio, k.mes) < p.parcelas);
@@ -270,7 +275,12 @@ function validarCusto(b: Record<string, unknown>) {
   const fim = typeof b.fim === "string" && MES.test(b.fim) ? b.fim : null;
   const categoria = categoriaValida(b.categoria);
   const cartao_id = cartaoOuNulo(b.cartao_id);
-  return { grupo, item, valor, dia, inicio, fim, categoria, cartao_id, forma: formaOuNula(b.forma, cartao_id), conta: contaOuNula(b.conta, cartao_id) };
+  const anual = b.anual === true || b.anual === 1 || b.anual === "1" ? 1 : 0;
+  if (anual && !inicio) return null;
+  const resN = Number(b.res_parcelas);
+  const res_parcelas = anual && Number.isInteger(resN) && resN >= 1 && resN <= 60 ? resN : null;
+  const res_inicio = res_parcelas && typeof b.res_inicio === "string" && MES.test(b.res_inicio) ? b.res_inicio : res_parcelas ? inicio : null;
+  return { grupo, item, valor, dia, inicio, fim, categoria, cartao_id, forma: formaOuNula(b.forma, cartao_id), conta: contaOuNula(b.conta, cartao_id), anual, res_parcelas, res_inicio };
 }
 
 async function api(req: Request, env: Env, url: URL): Promise<Response> {
@@ -341,23 +351,39 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
   if (p === "/api/custos" && metodo === "POST") {
     const b = await corpo(req);
     const c = validarCusto(b);
-    if (!c) return erro("Preencha nome, grupo e um valor válido. Dia de vencimento vai de 1 a 31.");
+    if (!c) return erro("Preencha nome, grupo e um valor válido. Dia de vencimento vai de 1 a 31. Conta anual precisa do mês da cobrança.");
     if (b.id) {
       const mesmos = "SELECT * FROM custos WHERE id = ? OR lower(item) = (SELECT lower(item) FROM custos WHERE id = ?) OR lower(item) = lower(?)";
       const antes = (await env.DB.prepare(mesmos).bind(Number(b.id), Number(b.id), c.item).all<Custo>()).results;
-      await env.DB.prepare("UPDATE custos SET grupo = ?, item = ?, valor = ?, dia = ?, inicio = ?, fim = ?, categoria = ?, cartao_id = ?, forma = ?, conta = ?, exemplo = 0 WHERE id = ?").bind(c.grupo, c.item, c.valor, c.dia, c.inicio, c.fim, c.categoria, c.cartao_id, c.forma, c.conta, Number(b.id)).run();
+      await env.DB.prepare("UPDATE custos SET grupo = ?, item = ?, valor = ?, dia = ?, inicio = ?, fim = ?, categoria = ?, cartao_id = ?, forma = ?, conta = ?, anual = ?, res_parcelas = ?, res_inicio = ?, exemplo = 0 WHERE id = ?").bind(c.grupo, c.item, c.valor, c.dia, c.inicio, c.fim, c.categoria, c.cartao_id, c.forma, c.conta, c.anual, c.res_parcelas, c.res_inicio, Number(b.id)).run();
       // Mesma conta em outros períodos (ex.: mudou o pagamento a partir de um mês): grupo e categoria andam juntos.
       await env.DB.prepare("UPDATE custos SET grupo = ?, categoria = ? WHERE id <> ? AND lower(item) = lower(?)").bind(c.grupo, c.categoria, Number(b.id), c.item).run();
       const depois = (await env.DB.prepare(mesmos).bind(Number(b.id), Number(b.id), c.item).all<Custo>()).results;
       await orcamentoSegue(env, antes, depois);
     } else {
-      await env.DB.prepare("INSERT INTO custos (grupo, item, valor, dia, inicio, fim, categoria, cartao_id, forma, conta) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").bind(c.grupo, c.item, c.valor, c.dia, c.inicio, c.fim, c.categoria, c.cartao_id, c.forma, c.conta).run();
+      const novo = await env.DB.prepare("INSERT INTO custos (grupo, item, valor, dia, inicio, fim, categoria, cartao_id, forma, conta, anual, res_parcelas, res_inicio) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *").bind(c.grupo, c.item, c.valor, c.dia, c.inicio, c.fim, c.categoria, c.cartao_id, c.forma, c.conta, c.anual, c.res_parcelas, c.res_inicio).first<Custo>();
+      if (novo) await orcamentoSegue(env, [], [novo]);
     }
     return json({ ok: true });
   }
 
   const delCusto = p.match(/^\/api\/custos\/(\d+)$/);
   if (delCusto && metodo === "DELETE") {
+    const velho = await env.DB.prepare("SELECT * FROM custos WHERE id = ?").bind(Number(delCusto[1])).first<Custo>();
+    if (velho) {
+      // Já teve mês pago (marcado na conta ou pela fatura do cartão): só para de contar daí em diante.
+      const pg = (await env.DB.prepare("SELECT mes FROM pagos WHERE custo_id = ? UNION SELECT mes FROM faturas_pagas WHERE cartao_id = ?").bind(velho.id, velho.cartao_id ?? -1).all<{ mes: string }>()).results.map((x) => x.mes);
+      const fim = encerrarEm(velho, pg);
+      if (fim) {
+        await env.DB.batch([
+          env.DB.prepare("UPDATE custos SET fim = ? WHERE id = ?").bind(fim, velho.id),
+          env.DB.prepare("DELETE FROM pagos WHERE custo_id = ? AND mes > ?").bind(velho.id, fim),
+        ]);
+        await orcamentoSegue(env, [velho], [{ ...velho, fim }]);
+        return json({ ok: true, fim });
+      }
+      await orcamentoSegue(env, [velho], []);
+    }
     await env.DB.batch([
       env.DB.prepare("DELETE FROM pagos WHERE custo_id = ?").bind(Number(delCusto[1])),
       env.DB.prepare("DELETE FROM custos WHERE id = ?").bind(Number(delCusto[1])),
@@ -438,6 +464,10 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const valor = Number(b.valor);
     if (!descricao || !DATA.test(String(b.data)) || !Number.isFinite(valor) || valor <= 0 || valor > 1e7) {
       return erro("Preencha data, descrição e um valor maior que zero.");
+    }
+    if (b.mesmo_assim !== true) {
+      const igual = await jaLancado(env, "avulsos", String(b.data), descricao, valor);
+      if (igual) return json({ duplicado: `Já existe "${igual.descricao}" com esse mesmo valor em ${igual.data.slice(8, 10)}/${igual.data.slice(5, 7)}. É outro lançamento? Toque em OK para lançar mesmo assim.` });
     }
     // Sem categoria escolhida: usa a que você já deu antes para o mesmo nome; senão, adivinha.
     const jaUsada = categoriaValida(b.categoria) ? null : await env.DB.prepare("SELECT categoria FROM avulsos WHERE lower(trim(descricao)) = lower(?) AND categoria IS NOT NULL ORDER BY id DESC LIMIT 1").bind(descricao).first<{ categoria: string }>();
@@ -533,6 +563,10 @@ async function api(req: Request, env: Env, url: URL): Promise<Response> {
     const valor = Number(b.valor);
     if (!descricao || !DATA.test(String(b.data)) || !Number.isFinite(valor) || valor <= 0 || valor > 1e7) {
       return erro("Preencha data, descrição e um valor maior que zero.");
+    }
+    if (b.mesmo_assim !== true) {
+      const igual = await jaLancado(env, "entradas", String(b.data), descricao, valor);
+      if (igual) return json({ duplicado: `Já existe "${igual.descricao}" com esse mesmo valor em ${igual.data.slice(8, 10)}/${igual.data.slice(5, 7)}. É outro lançamento? Toque em OK para lançar mesmo assim.` });
     }
     await env.DB.prepare("INSERT INTO entradas (data, descricao, valor) VALUES (?, ?, ?)").bind(String(b.data), descricao, valor).run();
     return json({ ok: true });

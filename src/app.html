@@ -698,7 +698,7 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     <!-- LANCAMENTOS -->
     <section class="view vista grade" id="v-lancamentos" hidden style="margin-top:0">
       <article class="card span7">
-        <div class="cab"><h2>Gastos avulsos<small id="avulsos-mes"></small></h2><button class="btn sm" id="add-avulso">+ Gasto</button></div>
+        <div class="cab"><h2>Gastos e parcelas<small id="avulsos-mes"></small></h2><button class="btn sm" id="add-avulso">+ Gasto</button></div>
         <div class="filtro-l"><select class="cat-sel" id="f-cat" aria-label="Filtrar por categoria"></select><span id="av-total"></span></div>
         <div id="avulsos-lista" style="margin-top:4px"></div>
         <div id="av-pager"></div>
@@ -790,6 +790,7 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
           <button class="btn sm res-ok" id="res-confirmar" type="button" hidden></button>
           <div class="meta num"><span>Posso gastar depois de guardar</span><b id="res-livre"></b></div>
           <div class="aj-aviso" id="res-aj" hidden></div>
+          <div class="aj-aviso" id="res-dev" hidden></div>
           <ul class="lista num" id="res-lista"></ul>
           <div class="cab sub-cab"><h2>Metas<small>pra que você está juntando</small></h2><button class="btn sm ghost" id="add-meta">+ Meta</button></div>
           <div id="metas-lista"></div>
@@ -898,7 +899,14 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
       <label class="f" for="dlg-primeira">1ª parcela diferente (R$)<input id="dlg-primeira" type="number" step="0.01" min="0" inputmode="decimal" placeholder="Opcional"></label>
     </div>
     <label class="check-l" id="lbl-semplano" hidden><input type="checkbox" id="dlg-semplano"> Ainda sem plano (só anotar a dívida)</label>
-    <label class="f" for="dlg-ini-fixo" id="lbl-ini-fixo" hidden>Começa em (opcional)<input id="dlg-ini-fixo" type="month"></label>
+    <label class="f" for="dlg-repete" id="lbl-repete" hidden>Repete<select id="dlg-repete"><option value="0">Todo mês</option><option value="1">Uma vez por ano</option></select></label>
+    <label class="f" for="dlg-ini-fixo" id="lbl-ini-fixo" hidden><span id="lbl-ini-t">Começa em (opcional)</span><input id="dlg-ini-fixo" type="month"></label>
+    <label class="check-l" id="lbl-dares" hidden><input type="checkbox" id="dlg-dares"> Paguei com dinheiro da reserva e vou devolver aos poucos</label>
+    <div class="duo" id="grp-dares" hidden>
+      <label class="f" for="dlg-resn">Devolver em quantas vezes<input id="dlg-resn" type="number" min="1" max="60" inputmode="numeric" value="12"></label>
+      <label class="f" for="dlg-resini">Começa a devolver em<input id="dlg-resini" type="month"></label>
+    </div>
+    <p class="orc-nota" id="dlg-resinfo" hidden></p>
     <label class="f" for="dlg-fim-fixo" id="lbl-fim-fixo" hidden>Termina em (opcional, ex.: cancelei)<input id="dlg-fim-fixo" type="month"></label>
     <label class="f" for="dlg-dia" id="lbl-dia" hidden>Dia de vencimento (opcional)<input id="dlg-dia" type="number" min="1" max="31" inputmode="numeric"></label>
     <label class="f" for="dlg-nota" id="lbl-nota" hidden>Observação (opcional)<textarea id="dlg-nota" maxlength="300"></textarea></label>
@@ -1018,7 +1026,7 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     el.className = 'toast';
     el.textContent = t;
     document.body.append(el);
-    setTimeout(() => { el.classList.add('sai'); setTimeout(() => el.remove(), 220); }, 2000);
+    setTimeout(() => { el.classList.add('sai'); setTimeout(() => el.remove(), 220); }, Math.max(2000, t.length * 65));
   }
 
   async function chamar(url, opts = {}) {
@@ -1429,19 +1437,25 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     $$('[data-edef]').forEach((b) => b.addEventListener('click', () => formEntFixa(d.entradasFixasTodas.find((x) => x.id === Number(b.dataset.edef)))));
     $$('[data-delef]').forEach((b) => b.addEventListener('click', () => apagar(`/api/entradas-fixas/${b.dataset.delef}`, b)));
 
-    $('#fixos-lista').innerHTML = d.custosTodos.map((x) => `<div class="row"><span class="tile t-fixo">${icone(x.item)}</span><div class="nome"><b>${esc(x.item)}</b><small>${x.categoria ? esc(catDe(x.categoria).nome) : nomeG[x.grupo]}${' · ' + tagPag(x, 'boleto')}${x.dia ? ` · vence dia ${pad(x.dia)}` : ''}${x.inicio && x.inicio > mes ? ` · começa em ${mesTxt(x.inicio)}` : ''}${x.fim ? ` · ${x.fim < mes ? 'terminou' : 'até'} ${mesTxt(x.fim)}` : ''}</small></div><span class="val num">${brl.format(x.valor)}</span><button class="icbtn" data-ed="${x.id}" aria-label="Editar ${esc(x.item)}">${lapis}</button><button class="icbtn" data-del="${x.id}" aria-label="Apagar ${esc(x.item)}">${lixo}</button></div>`).join('') || '<p class="vazio-msg">Nenhuma conta fixa ainda.</p>';
+    $('#fixos-lista').innerHTML = d.custosTodos.map((x) => `<div class="row"><span class="tile t-fixo">${icone(x.item)}</span><div class="nome"><b>${esc(x.item)}</b><small>${x.categoria ? esc(catDe(x.categoria).nome) : nomeG[x.grupo]}${' · ' + tagPag(x, 'boleto')}${x.dia ? ` · vence dia ${pad(x.dia)}` : ''}${x.anual && x.inicio ? ` · todo ano em ${MESES[Number(x.inicio.slice(5, 7)) - 1].toLowerCase()}` : ''}${x.res_parcelas ? ` · paga com a reserva, volta ${x.res_parcelas}x de ${brl.format(Math.round((x.valor / x.res_parcelas) * 100) / 100)} desde ${mesTxt(x.res_inicio || x.inicio)}` : ''}${!x.anual && x.inicio && x.inicio > mes ? ` · começa em ${mesTxt(x.inicio)}` : ''}${x.fim ? ` · ${x.fim < mes ? 'terminou' : 'até'} ${mesTxt(x.fim)}` : ''}</small></div><span class="val num">${brl.format(x.valor)}</span><button class="icbtn" data-ed="${x.id}" aria-label="Editar ${esc(x.item)}">${lapis}</button><button class="icbtn" data-del="${x.id}" aria-label="Apagar ${esc(x.item)}">${lixo}</button></div>`).join('') || '<p class="vazio-msg">Nenhuma conta fixa ainda.</p>';
 
     // Gastos: filtro por categoria, paginas de 10, categoria trocavel na propria linha.
-    const presentes = d.categorias.filter((k) => d.avulsos.some((x) => x.categoria === k.id));
+    // Parcelas do mês entram na mesma lista, com a marca "parcela n de m".
+    // Sem data da compra (lançado à mão), a parcela entra na ordem pelo mês antes da 1ª fatura.
+    const parcL = (d.parcelas || []).map((x) => ({ ...x, parc: true, data: x.data_compra || (x.inicio ? `${somarMeses(x.inicio, -1)}-01` : `${mes}-01`) }));
+    // Tudo na ordem da data da compra: a mais recente no topo.
+    const todos = d.avulsos.concat(parcL).sort((p, q) => (q.data > p.data ? 1 : q.data < p.data ? -1 : 0));
+    const presentes = d.categorias.filter((k) => todos.some((x) => x.categoria === k.id));
     if (filtroCat && !presentes.some((k) => k.id === filtroCat)) filtroCat = '';
     $('#f-cat').innerHTML = `<option value="">Todas as categorias</option>` + presentes.map((k) => `<option value="${k.id}">${esc(k.nome)}</option>`).join('');
     $('#f-cat').value = filtroCat;
-    $('#f-cat').hidden = !d.avulsos.length;
-    const lista = d.avulsos.filter((x) => !filtroCat || x.categoria === filtroCat);
+    $('#f-cat').hidden = !todos.length;
+    const lista = todos.filter((x) => !filtroCat || x.categoria === filtroCat);
     $('#av-total').innerHTML = lista.length ? `${lista.length} ${lista.length === 1 ? 'gasto' : 'gastos'} · <b class="num">${brl.format(soma(lista))}</b>` : '';
     const opts = (sel) => d.categorias.map((k) => `<option value="${k.id}" ${k.id === sel ? 'selected' : ''}>${esc(k.nome)}</option>`).join('');
     const pa = paginar('av', lista);
-    $('#avulsos-lista').innerHTML = pa.itens.map((x) => `<div class="row">${tileCat(x.categoria)}<div class="nome"><b>${esc(x.descricao)}</b><small>${dm(x.data)}${x.cartao_id || x.forma ? ` · ${tagPag(x)}` : ''} · <select class="cat-sel" data-cat="${x.id}" aria-label="Categoria de ${esc(x.descricao)}">${opts(x.categoria)}</select></small></div><span class="val num">${brl.format(x.valor)}</span><button class="icbtn" data-dela="${x.id}" aria-label="Apagar ${esc(x.descricao)}">${lixo}</button></div>`).join('') || '<p class="vazio-msg">Nenhum gasto avulso neste mês.</p>';
+    const linhaParc = (x) => `<div class="row">${tileCat(x.categoria)}<div class="nome"><b>${esc(x.descricao)}</b><small>${x.data_compra ? `compra em ${x.data_compra.split('-').reverse().join('/').replace(/\/(\d\d)(\d\d)$/, '/$2')} · ` : (x.inicio ? `1ª fatura em ${mesTxt(x.inicio)} · ` : "")}parcela ${x.n} de ${x.parcelas}${x.cartao_id || x.forma ? ` · ${tagPag(x)}` : ''} · <select class="cat-sel" data-pcat="${x.id}" aria-label="Categoria de ${esc(x.descricao)}">${opts(x.categoria)}</select></small></div><span class="val num">${brl.format(x.valor)}</span></div>`;
+    $('#avulsos-lista').innerHTML = pa.itens.map((x) => x.parc ? linhaParc(x) : `<div class="row">${tileCat(x.categoria)}<div class="nome"><b>${esc(x.descricao)}</b><small>${dm(x.data)}${x.cartao_id || x.forma ? ` · ${tagPag(x)}` : ''} · <select class="cat-sel" data-cat="${x.id}" aria-label="Categoria de ${esc(x.descricao)}">${opts(x.categoria)}</select></small></div><span class="val num">${brl.format(x.valor)}</span><button class="icbtn" data-dela="${x.id}" aria-label="Apagar ${esc(x.descricao)}">${lixo}</button></div>`).join('') || '<p class="vazio-msg">Nenhum gasto neste mês.</p>';
     $('#av-pager').innerHTML = pa.html;
 
     $$('[data-ed]').forEach((b) => b.addEventListener('click', () => abrir('fixo', d.custosTodos.find((x) => x.id === Number(b.dataset.ed)))));
@@ -1449,6 +1463,9 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     $$('[data-dela]').forEach((b) => b.addEventListener('click', () => apagar(`/api/avulsos/${b.dataset.dela}`, b)));
     $$('[data-dele]').forEach((b) => b.addEventListener('click', () => apagar(`/api/entradas/${b.dataset.dele}`, b)));
     $$('[data-pg]').forEach((b) => b.addEventListener('click', () => { pg[b.dataset.pg] += Number(b.dataset.d); renderLancamentos(); }));
+    $$('[data-pcat]').forEach((sel) => sel.addEventListener('change', async () => {
+      try { await chamar(`/api/parcelamentos/${sel.dataset.pcat}/categoria`, { method: 'PUT', body: JSON.stringify({ categoria: sel.value }) }); toast('Categoria trocada'); carregar(); } catch (e) { toast(e.message); }
+    }));
     $$('[data-cat]').forEach((sel) => sel.addEventListener('change', async () => {
       try { await chamar(`/api/avulsos/${sel.dataset.cat}`, { method: 'PUT', body: JSON.stringify({ categoria: sel.value }) }); toast('Categoria trocada'); carregar(); } catch (e) { toast(e.message); }
     }));
@@ -1559,14 +1576,17 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     const dm = (t) => t.split('-').reverse().slice(0, 2).join('/');
     const op = d.avulsos.filter((x) => catDe(x.categoria).grupo === 'operacao');
     const pe = d.avulsos.filter((x) => catDe(x.categoria).grupo !== 'operacao');
-    const fixOp = soma(d.custos.filter((x) => x.grupo === 'operacao'));
-    const fixPe = soma(d.custos.filter((x) => x.grupo !== 'operacao'));
+    // Conta paga com dinheiro da reserva não sai do salário: aparece à parte.
+    const daRes = d.custos.filter((x) => Number(x.res_parcelas) > 0);
+    const cus = d.custos.filter((x) => !(Number(x.res_parcelas) > 0));
+    const fixOp = soma(cus.filter((x) => x.grupo === 'operacao'));
+    const fixPe = soma(cus.filter((x) => x.grupo !== 'operacao'));
     const trabalho = soma(op) + fixOp;
     const lucro = c.entrou - trabalho;
     const vida = soma(pe) + fixPe + c.dividas;
     const evit = d.categorias.filter((k) => k.evitavel).map((k) => { const xs = pe.filter((x) => x.categoria === k.id); return { k, xs, v: soma(xs) }; }).filter((x) => x.v > 0).sort((a, b) => b.v - a.v);
     const totEvit = evit.reduce((t, x) => t + x.v, 0);
-    const andamento = mes === mesAtual;
+    const andamento = mes === mesAtual, futuro = mes > mesAtual;
 
     const fr = $('#f-resumo');
     // Resumo só aparece quando o mês já terminou.
@@ -1588,10 +1608,10 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     $('#f-sobra-s').textContent = c.sobra >= 0 ? 'o lucro menos o custo de vida' : `faltaram ${brl0.format(-c.sobra)}`;
 
     const V = (v) => `<span class="nw">${brl0.format(v)}</span>`;
-    $('#f-tit').textContent = `Fechamento de ${nomeMes}${andamento ? ' · até hoje' : ''}`;
+    $('#f-tit').textContent = `${futuro ? 'Previsão' : 'Fechamento'} de ${nomeMes}${andamento ? ' · até hoje' : ''}`;
     const anunc = soma(op.filter((x) => x.categoria === 'anuncios'));
     const vazio = !c.entrou && !d.avulsos.length;
-    $('#f-veredito').textContent = vazio ? 'Nada lançado ainda' : `${andamento ? 'Fechando' : 'Fechou'} ${c.sobra >= 0 ? 'no azul' : 'no vermelho'}`;
+    $('#f-veredito').textContent = vazio ? 'Nada lançado ainda' : `${futuro ? 'Deve fechar' : andamento ? 'Fechando' : 'Fechou'} ${c.sobra >= 0 ? 'no azul' : 'no vermelho'}`;
     $('#f-res').innerHTML = vazio ? '' : grande(c.sobra);
     $('#f-res').className = `valor grande num ${c.sobra < 0 ? 'neg' : 'ok'}`;
     $('#f-frase').innerHTML = vazio ? '' : c.entrou
@@ -1602,7 +1622,8 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     $('#f-conta').innerHTML = `<div><span>Entrou</span><b>${brl.format(c.entrou)}</b></div>`
       + `<div><span>− Trabalho${c.entrou ? `<em>${Math.round((trabalho / c.entrou) * 100)}%</em>` : ''}</span><b>${brl.format(trabalho)}</b></div>`
       + `<div><span>− Vida pessoal${c.entrou ? `<em>${Math.round((vida / c.entrou) * 100)}%</em>` : ''}</span><b>${brl.format(vida)}</b></div>`
-      + `<div class="total ${c.sobra < 0 ? 'neg' : 'ok'}"><span>= ${c.sobra < 0 ? 'Faltou' : 'Sobrou'}</span><b>${brl.format(c.sobra)}</b></div>`;
+      + `<div class="total ${c.sobra < 0 ? 'neg' : 'ok'}"><span>= ${c.sobra < 0 ? 'Faltou' : 'Sobrou'}</span><b>${brl.format(c.sobra)}</b></div>`
+      + (daRes.length ? `<small class="orc-nota">Fora desta conta: ${daRes.map((x) => `${esc(x.item)}, ${brl.format(x.valor)}`).join('; ')}, pago com a reserva.</small>` : '');
     const base = Math.max(c.entrou, trabalho + vida, 1);
     const blocos = [['Trabalho', trabalho, 'var(--c-fixas)'], ['Vida pessoal', vida, 'var(--c-avulsos)'], ['Sobra', Math.max(c.sobra, 0), 'var(--c-in)']].filter((x) => x[1] > 0);
     $('#f-barra').innerHTML = blocos.map(([, v, cor]) => `<i style="width:${(v / base) * 100}%;background:${cor}"></i>`).join('');
@@ -1632,7 +1653,7 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     if (anunc && c.entrou) { $('#f-roi').innerHTML = grande(c.entrou / anunc); $('#f-roi-s').textContent = 'entrou pra cada R$ 1 em anúncio'; }
     const linhasT = d.categorias.filter((k) => k.grupo === 'operacao').map((k) => ({ k, v: soma(op.filter((x) => x.categoria === k.id)), n: op.filter((x) => x.categoria === k.id).length })).filter((x) => x.v);
     $('#f-trab').innerHTML = linhasT.map((x) => `<li>${tileCat(x.k.id)}<span class="nome"><b>${esc(x.k.nome)}</b><small>${x.n} ${x.n === 1 ? 'lançamento' : 'lançamentos'}${c.entrou ? ` · ${Math.round((x.v / c.entrou) * 100)}% do que entrou` : ''}</small></span><span class="val">${brl.format(x.v)}</span></li>`).join('')
-      + (fixOp ? `<li><span class="tile t-fixo">${icone('claude')}</span><span class="nome"><b>Contas fixas de trabalho</b><small>${esc(d.custos.filter((x) => x.grupo === 'operacao').map((x) => x.item).join(', '))}</small></span><span class="val">${brl.format(fixOp)}</span></li>` : '')
+      + (fixOp ? `<li><span class="tile t-fixo">${icone('claude')}</span><span class="nome"><b>Contas fixas de trabalho</b><small>${esc(cus.filter((x) => x.grupo === 'operacao').map((x) => x.item).join(', '))}</small></span><span class="val">${brl.format(fixOp)}</span></li>` : '')
       || '<li><p class="vazio-msg">Nenhum gasto de trabalho.</p></li>';
   }
 
@@ -1725,7 +1746,8 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     // Como na planilha: entrou − reserva = o que distribuir; cada categoria mostra limite, gasto e quanto resta.
     const resPrev = d.reserva.previsto || 0;
     const paraDist = Math.round((d.caixa.entrou - resPrev) * 100) / 100;
-    const dist = Math.round((paraDist - tOrc) * 100) / 100;
+    const deSobra = d.ajuste.deSobra || 0;
+    const dist = Math.round((paraDist - tOrc - deSobra) * 100) / 100;
     const linhaR = (a, b, forte) => `<div class="orc-l${forte ? ' forte' : ''}"><span>${a}</span><b>${b}</b></div>`;
     const avisoDist = !tOrc || !d.caixa.entrou || Math.abs(dist) < 0.01 ? ''
       : dist > 0 ? `<div class="aj-aviso"><b>Falta distribuir ${brl.format(dist)}</b> entre as categorias.</div>`
@@ -1735,7 +1757,7 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
       ? linhaR('Entrou', brl.format(d.caixa.entrou)) + linhaR('− Reserva prevista', brl.format(resPrev)) + linhaR('Para distribuir', brl.format(paraDist), true) + linhaR('Distribuído nas categorias', brl.format(tOrc)) + avisoDist
         + `<div class="orc-l forte orc-pode"><span>Pode gastar</span><b class="${d.reserva.livre < 0 ? 'neg' : ''}">${brl.format(d.reserva.livre)}</b></div>`
         + `<small class="orc-nota">o que ainda resta nos limites${Math.abs(resta - d.reserva.livre) > 0.01 && resta > d.reserva.livre ? ', até o dinheiro que sobra depois da reserva' : ''}${semOrc ? ` · + ${brl.format(semOrc)} em categorias sem limite` : ''}</small>`
-        + (d.ajuste.estouro ? `<div class="aj-aviso">Passou do limite: <b>${brl.format(d.ajuste.estouro)}</b>${semOrc ? ` (${brl.format(semOrc)} em categoria sem limite)` : ''}. ${d.ajuste.deCategorias ? `${brl.format(d.ajuste.deCategorias)} saiu da sobra das outras categorias` : ''}${d.ajuste.deCategorias && d.ajuste.daReserva ? ' e ' : ''}${d.ajuste.daReserva ? `${brl.format(d.ajuste.daReserva)} sai da reserva` : ''}. Os limites abaixo já estão ajustados.</div>` : '')
+        + (d.ajuste.estouro ? `<div class="aj-aviso">Passou do limite: <b>${brl.format(d.ajuste.estouro)}</b>${semOrc ? ` (${brl.format(semOrc)} em categoria sem limite)` : ''}. ${[d.ajuste.deCategorias ? `${brl.format(d.ajuste.deCategorias)} saiu da sobra das outras categorias` : '', deSobra ? `${brl.format(deSobra)} saiu do dinheiro que estava sem categoria` : '', d.ajuste.daReserva ? `${brl.format(d.ajuste.daReserva)} sai da reserva` : ''].filter(Boolean).join(' e ')}. Os limites abaixo já estão ajustados.</div>` : '')
       : 'Ainda não tem orçamento. Toque em "Editar" e escreva quanto pode gastar em cada categoria.';
     $('#orc-lista').innerHTML = (tOrc && !orcTodas ? `<div class="orc-cab"><span>Categoria</span><span>Resta</span></div>` : '') + linhas.map((x) => {
       const k = catDe(x.categoria);
@@ -1772,6 +1794,9 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     $('#res-aj').hidden = !d.ajuste.daReserva;
     $('#res-aj').innerHTML = d.ajuste.daReserva ? `Era <b>${brl.format(r.previsto)}</b>: ${brl.format(d.ajuste.daReserva)} foi cobrir o que passou do orçamento. Se você colocar os gastos nas categorias certas ou gastar menos, ele volta a subir sozinho.` : '';
     $('#res-livre').className = r.livre < 0 ? 'neg' : '';
+    const dev = r.devolver || [];
+    $('#res-dev').hidden = !dev.length;
+    $('#res-dev').innerHTML = dev.map((x) => `Inclui <b>${brl.format(x.valor)}</b> para repor na reserva: ${esc(x.nome)} (${x.n} de ${x.de}).`).join('<br>');
     const nomeMeta = (id) => { const m = d.metas.find((x) => x.id === id); return m ? m.nome : ''; };
     $('#res-lista').innerHTML = r.doMes.map((x) => `<li><span class="tile t-in">${SVG('<path d="M12 3v18M17 7.5C17 5.6 14.8 4.5 12 4.5S7 5.6 7 7.5s2 2.8 5 3.5 5 1.6 5 3.5-2.2 3-5 3-5-1.1-5-3"/>')}</span><span class="nome"><b>${esc(x.local)}</b><small>${x.data.slice(8, 10)}/${x.data.slice(5, 7)}${x.rendimento ? ' · rendimento' : ''}${x.meta_id ? ' · ' + esc(nomeMeta(x.meta_id)) : ''}</small></span><span class="val ${x.valor < 0 ? 'neg' : 'ok'}">${x.valor < 0 ? '− ' : '+ '}${brl.format(Math.abs(x.valor))}</span><button class="icbtn" data-delr="${x.id}" aria-label="Apagar ${esc(x.local)}">${lixo}</button></li>`).join('') || `<li><p class="vazio-msg">Nada guardado em ${nomeMes} ainda.</p></li>`;
     $$('[data-delr]').forEach((b) => b.addEventListener('click', () => apagar(`/api/reservas/${b.dataset.delr}`, b)));
@@ -1857,9 +1882,10 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
   $('#res-editar').addEventListener('click', () => {
     const r = dados.reserva;
     const extra = dados.ajuste.daReserva > 0.004 ? dados.ajuste.daReserva : 0;
+    const devTot = (r.devolver || []).reduce((t, x) => t + x.valor, 0);
     const salvarPrev = (valor) => chamar('/api/reserva-prevista', { method: 'POST', body: JSON.stringify({ mes, valor }) });
     abrirForm('Previsão de guardar no mês', [
-      { k: 'valor', rot: 'Quanto quer guardar neste mês (R$)', tipo: 'number', v: Math.round((r.previsto - extra) * 100) / 100, attrs: 'step="0.01" min="0" inputmode="decimal" required' },
+      { k: 'valor', rot: devTot ? `Quanto quer guardar neste mês, fora a devolução de ${brl.format(devTot)} (R$)` : 'Quanto quer guardar neste mês (R$)', tipo: 'number', v: Math.max(0, Math.round((r.previsto - extra - devTot) * 100) / 100), attrs: 'step="0.01" min="0" inputmode="decimal" required' },
     ], (v) => salvarPrev(Number(v.valor) > 0 ? Math.round((Number(v.valor) + extra) * 100) / 100 : v.valor), `<div class="prev-acoes">${r.previsto > 0 ? '<button type="button" class="btn sm ghost" id="prev-zerar">Não guardar este mês</button>' : ''}${r.editado ? `<button type="button" class="btn sm ghost" id="prev-auto">Voltar aos 10% (${brl.format(r.minimo)})</button>` : ''}</div>`);
     const acao = (id, valor, msg) => { const b = $(id); if (b) b.addEventListener('click', async () => { try { await salvarPrev(valor); $('#dlg2').close(); toast(msg); carregar(); } catch (e) { $('#dlg2-erro').textContent = e.message; } }); };
     acao('#prev-zerar', 0, 'Sem reserva prevista neste mês');
@@ -2039,7 +2065,7 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
       setTimeout(() => { botao.dataset.confirma = ''; botao.style.color = ''; botao.style.background = ''; }, 3000);
       return;
     }
-    try { await chamar(url, { method: 'DELETE' }); toast('Apagado'); carregar(); } catch (e) { toast(e.message); }
+    try { const r = await chamar(url, { method: 'DELETE' }); toast(r.fim ? `Encerrada em ${mesTxt(r.fim)}. Os meses pagos ficam. Para sumir de vez, apague de novo.` : 'Apagado'); carregar(); } catch (e) { toast(e.message); }
   }
   $('#apagar-exemplos').addEventListener('click', (ev) => apagar('/api/custos/exemplos', ev.currentTarget));
 
@@ -2056,6 +2082,8 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     $('#lbl-cat').hidden = t === 'entrada';
     $('#lbl-cartao').hidden = t === 'entrada';
     $('#lbl-ini-fixo').hidden = t !== 'fixo';
+    $('#lbl-repete').hidden = t !== 'fixo';
+    infoAnual();
     $('#lbl-fim-fixo').hidden = t !== 'fixo';
     $('#lbl-parcelas').hidden = !(div || t === 'avulso');
     $('#lbl-parc-t').textContent = div ? 'Nº de parcelas' : 'Parcelas (1 = à vista)';
@@ -2085,6 +2113,18 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     const data = $('#dlg-data').value || `${mes}-01`;
     return { n, total, parcela, primeira, inicio: faturaDaCompra(data, k), data };
   }
+  // Conta anual: "Começa em" vira o mês da cobrança; pode ser paga com a reserva e devolvida em parcelas.
+  function infoAnual() {
+    const fixo = tipo === 'fixo', anual = fixo && $('#dlg-repete').value === '1', dares = anual && $('#dlg-dares').checked;
+    $('#lbl-ini-t').textContent = anual ? 'Mês da cobrança (repete todo ano)' : 'Começa em (opcional)';
+    $('#dlg-ini-fixo').required = anual;
+    $('#lbl-dares').hidden = !anual;
+    $('#grp-dares').hidden = !dares;
+    const n = Math.max(1, Math.floor(Number($('#dlg-resn').value) || 1)), v = Number($('#dlg-valor').value) || 0, ini = $('#dlg-resini').value;
+    $('#dlg-resinfo').hidden = !(dares && v > 0);
+    if (dares && v > 0) $('#dlg-resinfo').textContent = `Volta para a reserva ${n}x de ${brl.format(Math.round((v / n) * 100) / 100)}${ini ? ` · de ${mesTxt(ini)} a ${mesTxt(somarMeses(ini, n - 1))}` : ''}. Esse valor entra no "previsto guardar" desses meses. No mês da cobrança a conta não pesa no orçamento.`;
+  }
+  ['#dlg-repete', '#dlg-dares', '#dlg-resn', '#dlg-resini', '#dlg-valor'].forEach((q) => { $(q).addEventListener('input', infoAnual); $(q).addEventListener('change', infoAnual); });
   function infoParcelas() {
     const el = $('#dlg-parc-info');
     if (tipo !== 'avulso' || nParc() < 2) { el.hidden = true; return; }
@@ -2123,6 +2163,10 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     ajustarConta(t);
     $('#dlg-ini-fixo').value = item && t === 'fixo' && item.inicio ? item.inicio : '';
     $('#dlg-fim-fixo').value = item && t === 'fixo' && item.fim ? item.fim : '';
+    $('#dlg-repete').value = item && t === 'fixo' && item.anual ? '1' : '0';
+    $('#dlg-dares').checked = !!(item && t === 'fixo' && item.res_parcelas);
+    $('#dlg-resn').value = item && item.res_parcelas ? item.res_parcelas : 12;
+    $('#dlg-resini').value = item && item.res_inicio ? item.res_inicio : '';
     $('#dlg-dia').value = item && item.dia ? item.dia : '';
     $('#dlg-parcelas').value = item && item.parcelas ? item.parcelas : 1;
     $('#dlg-inicio').value = item && item.inicio ? item.inicio : mes;
@@ -2157,7 +2201,10 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     const conta = forma ? ($('#dlg-conta').value.trim() || null) : null;
     if (tipo === 'fixo') {
       url = '/api/custos';
-      corpo = { id: editando ? editando.id : undefined, item: $('#dlg-desc').value, valor, grupo: $('#dlg-grupo').value, dia: $('#dlg-dia').value ? Number($('#dlg-dia').value) : null, inicio: $('#dlg-ini-fixo').value || null, fim: $('#dlg-fim-fixo').value || null, categoria, cartao_id, forma, conta };
+      corpo = { id: editando ? editando.id : undefined, item: $('#dlg-desc').value, valor, grupo: $('#dlg-grupo').value, dia: $('#dlg-dia').value ? Number($('#dlg-dia').value) : null, inicio: $('#dlg-ini-fixo').value || null, fim: $('#dlg-fim-fixo').value || null, categoria, cartao_id, forma, conta,
+        anual: $('#dlg-repete').value === '1' ? 1 : 0,
+        res_parcelas: $('#dlg-repete').value === '1' && $('#dlg-dares').checked ? Math.max(1, Math.floor(Number($('#dlg-resn').value) || 12)) : null,
+        res_inicio: $('#dlg-repete').value === '1' && $('#dlg-dares').checked ? ($('#dlg-resini').value || null) : null };
     } else if (tipo === 'divida') {
       const sem = $('#dlg-semplano').checked;
       url = '/api/parcelamentos';
@@ -2183,7 +2230,11 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
       corpo = { descricao: $('#dlg-desc').value, valor, categoria: categoria || undefined, data: $('#dlg-data').value, cartao_id, forma, conta };
     }
     try {
-      await chamar(url, { method: 'POST', body: JSON.stringify(corpo) });
+      const r = await chamar(url, { method: 'POST', body: JSON.stringify(corpo) });
+      if (r.duplicado) {
+        if (!confirm(r.duplicado)) return;
+        await chamar(url, { method: 'POST', body: JSON.stringify({ ...corpo, mesmo_assim: true }) });
+      }
       $('#dlg').close();
       toast('Salvo');
       carregar();

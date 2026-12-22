@@ -1,6 +1,6 @@
 // Planejamento: orçado x realizado por categoria, cartões e faturas, reserva (cofrinho) com metas
 // de dinheiro guardado, e a lista de metas do mês. Inspirado numa planilha de orçamento pessoal.
-import { CATEGORIAS, categoriaValida, categorizar, parcelaDoMes, type Avulso, type Caixa, type Custo, type Parcelamento } from "./calc";
+import { CATEGORIAS, categoriaValida, categorizar, devolucaoNoMes, parcelaDoMes, type Avulso, type Caixa, type Custo, type Parcelamento } from "./calc";
 
 type Db = { DB: D1Database };
 type ParcMes = { id: number; descricao: string; valor: number; n: number; parcelas: number; dia: number | null; pago?: boolean };
@@ -40,7 +40,7 @@ export function competenciaCom(cartoes: CartaoDias[]) {
 export const entradaFixaAtiva = (x: EntradaFixa, mes: string) => (!x.inicio || x.inicio <= mes) && (!x.fim || x.fim >= mes);
 
 // Ajuste automático: o que passou do orçado numa categoria (ou foi gasto em categoria sem orçamento)
-// sai da folga das outras, proporcional ao que sobra em cada uma. Sem folga, sai da reserva do mês.
+// sai da folga das outras, proporcional ao que sobra em cada uma. Sem folga, sai do dinheiro sem destino e, por último, da reserva do mês.
 // "Pode gastar" = o que ainda resta do limite das categorias (zera quando todos os limites foram usados),
 // sem passar do dinheiro que sobra depois de guardar.
 type LinhaOrc = { categoria: string; orcado: number; realizado: number };
@@ -51,9 +51,13 @@ export function ajustarOrcamento(linhas: LinhaOrc[], reservaMes: number, sobra: 
   const folga = linhas.reduce((t, x) => t + folgaDe(x), 0);
   const deCategorias = Math.min(estouro, folga);
   const resto = Math.max(estouro - deCategorias, 0);
-  const daReserva = Math.min(resto, Math.max(reservaMes, 0));
+  const cortaria = Math.min(resto, Math.max(reservaMes, 0));
+  // Dinheiro do mês que não está em nenhum limite nem na reserva cobre o estouro antes: volta direto para a reserva.
+  const semDestino = Math.max(sobra - (folga - deCategorias) - (reservaMes - cortaria), 0);
+  const deSobra = Math.min(cortaria, semDestino);
+  const daReserva = cortaria - deSobra;
   // Parte do estouro que foi coberta (sobras das outras categorias e reserva).
-  const cobertura = estouro > 0 ? (deCategorias + daReserva) / estouro : 0;
+  const cobertura = estouro > 0 ? (deCategorias + deSobra + daReserva) / estouro : 0;
   const orcamento = linhas.map((x) => {
     const corte = folga > 0 ? (folgaDe(x) / folga) * deCategorias : 0;
     const reforco = x.realizado > x.orcado ? (x.realizado - x.orcado) * cobertura : 0;
@@ -62,7 +66,7 @@ export function ajustarOrcamento(linhas: LinhaOrc[], reservaMes: number, sobra: 
   const reservaAjustada = arred(reservaMes - daReserva);
   return {
     orcamento,
-    resumo: { estouro: arred(estouro), deCategorias: arred(deCategorias), daReserva: arred(daReserva), reservaAjustada, descoberto: arred(Math.max(resto - daReserva, 0)) },
+    resumo: { estouro: arred(estouro), deCategorias: arred(deCategorias), deSobra: arred(deSobra), daReserva: arred(daReserva), reservaAjustada, descoberto: arred(Math.max(resto - cortaria, 0)) },
     // Sem orçamento cadastrado, vale a conta antiga: sobra menos o que vai guardar.
     livre: linhas.some((x) => x.orcado > 0) ? arred(Math.max(Math.min(folga - deCategorias, sobra - reservaAjustada), 0)) : arred(sobra - reservaAjustada),
   };
@@ -109,7 +113,7 @@ export async function extras(
   env: Db, mes: string, custosMes: (Custo & { pago: boolean })[], avulsos: Avulso[],
   parcs: Parcelamento[], parcelasMes: ParcMes[], caixa: Caixa,
 ) {
-  const [cartoes, faturas, orc, metas, reservas, metasMes, prevista] = await Promise.all([
+  const [cartoes, faturas, orc, metas, reservas, metasMes, prevista, comReserva] = await Promise.all([
     env.DB.prepare("SELECT * FROM cartoes ORDER BY nome").all<Cartao>(),
     env.DB.prepare("SELECT cartao_id FROM faturas_pagas WHERE mes = ?").bind(mes).all<{ cartao_id: number }>(),
     // Orçamento vale do mês em que foi definido em diante, até ser trocado.
@@ -118,14 +122,21 @@ export async function extras(
     env.DB.prepare("SELECT * FROM reservas ORDER BY data DESC, id DESC").all<Reserva>(),
     env.DB.prepare("SELECT * FROM metas_mes WHERE mes = ? ORDER BY id").bind(mes).all<MetaMes>(),
     env.DB.prepare("SELECT valor FROM reserva_prevista WHERE mes = ?").bind(mes).first<{ valor: number }>().catch(() => null),
+    env.DB.prepare("SELECT id, item, valor, res_parcelas, res_inicio FROM custos WHERE res_parcelas > 0").all<{ id: number; item: string; valor: number; res_parcelas: number; res_inicio: string }>().catch(() => ({ results: [] as { id: number; item: string; valor: number; res_parcelas: number; res_inicio: string }[] })),
   ]);
+  // Contas pagas com dinheiro da reserva (ex.: assinatura anual): no mês da cobrança não pesam no orçamento;
+  // a devolução entra no "previsto guardar" dos meses combinados.
+  const pagoComReserva = custosMes.filter((c) => Number(c.res_parcelas) > 0);
+  const valorComReserva = somaV(pagoComReserva);
+  const devolverEm = (m: string) => comReserva.results.map((c) => ({ id: c.id, nome: c.item, valor: devolucaoNoMes(c, m), n: mesesEntreLocal(c.res_inicio, m) + 1, de: c.res_parcelas })).filter((x) => x.valor > 0);
+  const devolverMes = devolverEm(mes);
   const parcPorId = new Map(parcs.map((p) => [p.id, p]));
 
   // Orçado x realizado: gastos avulsos + contas fixas + parcelas do mês, cada um na sua categoria.
   const real = new Map<string, number>();
   const somar = (cat: string, v: number) => real.set(cat, (real.get(cat) || 0) + v);
   avulsos.forEach((a) => somar(String(a.categoria), a.valor));
-  custosMes.forEach((c) => somar(catDoCusto(c), c.valor));
+  custosMes.forEach((c) => { if (!(Number(c.res_parcelas) > 0)) somar(catDoCusto(c), c.valor); });
   parcelasMes.forEach((x) => { const p = parcPorId.get(x.id); if (p) somar(catDaParcela(p), x.valor); });
   const orcMap = new Map(orc.results.map((o) => [o.categoria, o.valor]));
   const orcamento = CATEGORIAS.map((k) => ({ categoria: k.id, orcado: orcMap.get(k.id) || 0, realizado: r2(real.get(k.id) || 0) }));
@@ -135,7 +146,7 @@ export async function extras(
   const dm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
   const listaCartoes = cartoes.results.map((k) => {
     const itens = [
-      ...custosMes.filter((c) => c.cartao_id === k.id).map((c) => ({ tipo: "fixo", nome: c.item, valor: c.valor, extra: `Conta fixa${c.dia ? ` · todo dia ${String(c.dia).padStart(2, "0")}` : ""}`, pago: c.pago })),
+      ...custosMes.filter((c) => c.cartao_id === k.id).map((c) => ({ tipo: "fixo", nome: c.item, valor: c.valor, extra: `${c.anual ? "Conta anual" : "Conta fixa"}${c.dia ? ` · todo dia ${String(c.dia).padStart(2, "0")}` : ""}${Number(c.res_parcelas) > 0 ? " · paga com a reserva" : ""}`, pago: c.pago })),
       ...parcelasMes.filter((x) => parcPorId.get(x.id)?.cartao_id === k.id).map((x) => ({ tipo: "parc", nome: x.descricao, valor: x.valor, extra: `${x.parcelas > 1 ? `Parcela ${x.n}/${x.parcelas}` : "Parcela única"}${compraDe(parcPorId.get(x.id))}`, pago: !!x.pago })),
       ...avulsos.filter((a) => a.cartao_id === k.id).map((a) => ({ tipo: "avulso", nome: a.descricao, valor: a.valor, extra: `Gasto · ${dm(a.data)}`, pago: true })),
     ].sort((a, b) => b.valor - a.valor);
@@ -159,9 +170,10 @@ export async function extras(
     porOnde.set(chave, atual);
   });
   // Previsão de guardar: 10% do que entra no mês, a não ser que tenha sido editada para este mês.
-  const previsto = prevista ? prevista.valor : r2(caixa.entrou * 0.1);
+  const previstoBase = prevista ? prevista.valor : r2(caixa.entrou * 0.1);
+  const previsto = r2(previstoBase + somaV(devolverMes));
   const reserva = {
-    doMes, guardadoMes, previsto, editado: !!prevista,
+    doMes, guardadoMes, previsto, previstoBase, devolver: devolverMes, pagoComReserva: valorComReserva, editado: !!prevista,
     abate: Math.max(previsto, guardadoMes),
     minimo: r2(caixa.entrou * 0.1),
     livre: r2(caixa.sobra - guardadoMes),
@@ -187,8 +199,7 @@ export async function extras(
     const prevMes = new Map(prevs.results.map((x) => [x.mes, x.valor]));
     for (let m = mesHoje; m <= mes; m = somarMeses(m, 1)) {
       const prev = m === mes ? previsto
-        : prevMes.has(m) ? prevMes.get(m)!
-        : r2(((entMes.get(m) || 0) + somaV(fixas.results.filter((x) => entradaFixaAtiva(x, m)))) * 0.1);
+        : r2((prevMes.has(m) ? prevMes.get(m)! : r2(((entMes.get(m) || 0) + somaV(fixas.results.filter((x) => entradaFixaAtiva(x, m)))) * 0.1)) + somaV(devolverEm(m)));
       const feito = somaV(reservas.results.filter((x) => !x.rendimento && x.data.startsWith(m)));
       const falta = r2(prev - feito);
       if (falta > 0.004) aGuardar.push({ mes: m, valor: falta });
@@ -196,7 +207,7 @@ export async function extras(
   }
   (reserva as any).aGuardar = aGuardar;
   (reserva as any).projetado = r2(reserva.totalAteMes + somaV(aGuardar));
-  const ajuste = ajustarOrcamento(orcamento, reserva.abate, caixa.sobra);
+  const ajuste = ajustarOrcamento(orcamento, reserva.abate, r2(caixa.sobra));
   reserva.livre = ajuste.livre;
   // O previsto vai para a meta da reserva mais recente.
   const metaPadrao = reservas.results.find((x) => x.meta_id)?.meta_id ?? null;
@@ -409,4 +420,9 @@ export async function apiPlanejar(req: Request, env: Db, p: string, metodo: stri
     return ok();
   }
   return null;
+}
+
+function mesesEntreLocal(de: string, ate: string): number {
+  const [y1, m1] = de.split("-").map(Number), [y2, m2] = ate.split("-").map(Number);
+  return (y2 - y1) * 12 + (m2 - m1);
 }

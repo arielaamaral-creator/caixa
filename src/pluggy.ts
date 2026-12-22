@@ -1,6 +1,6 @@
 // Sincroniza sua conta do banco via Open Finance (Meu Pluggy, plano pessoal gratuito).
 // Puxa as transacoes da conta corrente e lanca como entradas/gastos, sem duplicar (coluna `externo`).
-import { categorizar, grupoDa, parcelaDoMes, mesesEntre, type Parcelamento } from "./calc";
+import { categorizar, custoNoMes, grupoDa, parcelaDoMes, mesesEntre, type Parcelamento } from "./calc";
 
 export type PluggyEnv = {
   DB: D1Database;
@@ -20,6 +20,25 @@ export function reservaDe(tx: Pick<Tx, "description" | "type">): { sinal: 1 | -1
   if (/COFRINHO/.test(D)) return { sinal: /RESGATE/.test(D) ? -1 : /APORTE/.test(D) ? 1 : tx.type === "CREDIT" ? -1 : 1, banco: "PicPay", local: "Cofrinho · PicPay", tipo: "cofrinho" };
   if (/RENDE F[AÁ]CIL/.test(D)) return { sinal: tx.type === "CREDIT" ? -1 : 1, banco: "Banco do Brasil", local: "Rende Fácil · Banco do Brasil", tipo: "investimento" };
   return null;
+}
+
+// Movimentos da reserva que já foram lançados à mão. Um lançamento só cobre movimentos de até 5 dias de distância:
+// os antigos saem da janela consultada no banco, e sem esse limite o lançamento sobraria e engoliria um depósito novo.
+export function cobertosNaMao(
+  manuais: { data: string; valor: number; banco: string | null }[],
+  movs: { id: string; data: string; valor: number; banco: string; sinal: 1 | -1 }[],
+): Set<string> {
+  const dist = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+  const saldo = manuais.map((x) => ({ data: x.data.slice(0, 10), banco: (x.banco || "").toLowerCase(), sinal: x.valor >= 0 ? 1 : -1, resta: Math.abs(x.valor) }));
+  const cobertos = new Set<string>();
+  for (const t of movs.slice().sort((a, b) => a.data.localeCompare(b.data))) {
+    const perto = saldo.filter((x) => x.banco === t.banco.toLowerCase() && x.sinal === t.sinal && dist(x.data, t.data) <= 5);
+    if (t.valor > perto.reduce((s, x) => s + x.resta, 0) + 0.01) continue;
+    cobertos.add(t.id);
+    let falta = t.valor;
+    for (const x of perto) { const usa = Math.min(x.resta, falta); x.resta -= usa; falta -= usa; }
+  }
+  return cobertos;
 }
 
 // O que fazer com cada linha do extrato. Ajuste as regras para o jeito que o seu banco escreve.
@@ -124,7 +143,9 @@ export async function sincronizar(env: PluggyEnv, op: Opcoes & { faturas?: (mes:
     const dateTo = op.previaAte || diaSP();
     if (dateFrom > dateTo) return fim({ ok: true, novos: 0, ignorados: 0, quando });
 
-    const custos = (await env.DB.prepare("SELECT id, item, inicio, fim, valor, cartao_id FROM custos").all<{ id: number; item: string; inicio: string | null; fim: string | null; valor: number; cartao_id: number | null }>()).results;
+    const custos = (await env.DB.prepare("SELECT id, item, inicio, fim, valor, cartao_id, anual FROM custos").all<{ id: number; item: string; inicio: string | null; fim: string | null; valor: number; cartao_id: number | null; anual: number | null }>()).results;
+    // Conta anual: a compra no cartão pode cair no mês antes da fatura.
+    const noMesCartao = (x: { inicio: string | null; fim: string | null; anual: number | null }, m: string) => x.anual ? [0, 1].some((d) => custoNoMes(x, somarMes(m, d))) : custoNoMes(x, m);
     // O que já foi lançado à mão no período (com folga de 5 dias), para não lançar duas vezes.
     const desde = [diaSP(new Date(new Date(dateFrom + "T12:00:00Z").getTime() - 5 * 864e5)), dateFrom.slice(0, 7) + "-01"].sort()[0];
     const ateFolga = diaSP(new Date(new Date(dateTo + "T12:00:00Z").getTime() + 5 * 864e5));
@@ -144,7 +165,7 @@ export async function sincronizar(env: PluggyEnv, op: Opcoes & { faturas?: (mes:
       const i = lista.findIndex((x) => igual(x.valor, valor) && (dias(x.data, data) <= 5 || x.data.slice(0, 7) === data.slice(0, 7)));
       return i >= 0 ? lista.splice(i, 1)[0] : null;
     };
-    const ativo = (x: { inicio: string | null; fim?: string | null }, m: string) => (!x.inicio || x.inicio <= m) && (!x.fim || x.fim >= m);
+    const ativo = (x: { inicio: string | null; fim?: string | null; anual?: number | null }, m: string) => custoNoMes(x, m);
     const conferir = (tx: Tx, data: string, valor: number, c: ReturnType<typeof classificar>) => {
       const mes = data.slice(0, 7);
       if (c.acao === "entrada") {
@@ -195,21 +216,15 @@ export async function sincronizar(env: PluggyEnv, op: Opcoes & { faturas?: (mes:
     }
     // Sem par (o outro lado ainda não chegou), mas com o seu nome: também é entre as suas contas.
     if (dono) for (const a of todas) if (/PIX|TED|TRANSF|DOC/.test(sem(a.tx.description)) && sem(a.tx.description).includes(dono.split(" ").slice(0, 2).join(" ")) && !reservaDe(a.tx)) interna.add(a.tx.id);
-    // 2b) Reserva: o que você já lançou à mão (no mês, por banco e sentido) cobre os movimentos do banco, em ordem de data.
+    // 2b) Reserva: o que você já lançou à mão (por banco e sentido, em datas próximas) cobre os movimentos do banco, em ordem de data.
     const manRes = (await env.DB.prepare("SELECT data, valor, banco, meta_id FROM reservas WHERE externo IS NULL AND rendimento = 0").all<{ data: string; valor: number; banco: string | null; meta_id: number | null }>()).results;
     const metaPadrao = manRes.slice().reverse().find((x) => x.meta_id)?.meta_id ?? (await env.DB.prepare("SELECT id FROM metas ORDER BY id LIMIT 1").first<{ id: number }>())?.id ?? null;
-    const cobre = new Map<string, number>();
-    for (const x of manRes) { const k = `${x.data.slice(0, 7)}|${(x.banco || "").toLowerCase()}|${x.valor >= 0 ? 1 : -1}`; cobre.set(k, (cobre.get(k) || 0) + Math.abs(x.valor)); }
-    const resManual = new Set<string>();
-    for (const t of todas.slice().sort((a, b) => a.data.localeCompare(b.data))) {
-      const r = reservaDe(t.tx); if (!r) continue;
-      const k = `${t.data.slice(0, 7)}|${r.banco.toLowerCase()}|${r.sinal}`, resta = cobre.get(k) || 0;
-      if (t.valor <= resta + 0.01) { resManual.add(t.tx.id); cobre.set(k, resta - t.valor); }
-    }
+    const resManual = cobertosNaMao(manRes, todas.flatMap((t) => { const r = reservaDe(t.tx); return r ? [{ id: t.tx.id, data: t.data, valor: t.valor, banco: r.banco, sinal: r.sinal }] : []; }));
     // 3) Faturas de cada mês (para reconhecer pagamento de fatura pelo valor).
     const fatCache = new Map<string, { id: number; nome: string; total: number }[]>();
     const faturasDe = async (m: string) => { if (!op.faturas) return []; if (!fatCache.has(m)) fatCache.set(m, await op.faturas(m).catch(() => [])); return fatCache.get(m)!; };
     const stmts: D1PreparedStatement[] = [];
+    const ajustes: D1PreparedStatement[] = [];
     for (const { tx, data, valor } of todas) {
       let c: any;
       const res = reservaDe(tx);
@@ -269,7 +284,16 @@ export async function sincronizar(env: PluggyEnv, op: Opcoes & { faturas?: (mes:
       const desdeC = diaSP(new Date(new Date(dateFrom + "T12:00:00Z").getTime() - 5 * 864e5));
       const manCart: { data: string; valor: number; cartao_id: number | null; externo: string | null; descricao: string; novo?: boolean }[] = (await env.DB.prepare("SELECT data, valor, cartao_id, externo, descricao FROM avulsos WHERE data BETWEEN ? AND ?").bind(desdeC, ateFolga).all<{ data: string; valor: number; cartao_id: number | null; externo: string | null; descricao: string }>()).results;
       const estornos: { tx: Tx; k: { id: number; nome: string }; data: string; valor: number }[] = [];
-      const parcs: { cartao_id: number | null; valor_parcela: number; valor_primeira: number | null; parcelas: number; inicio: string; externo: string | null }[] = (await env.DB.prepare("SELECT cartao_id, valor_parcela, valor_primeira, parcelas, inicio, externo FROM parcelamentos WHERE inicio IS NOT NULL").all<any>()).results;
+      const parcs: { id?: number; cartao_id: number | null; valor_parcela: number; valor_primeira: number | null; parcelas: number; inicio: string; externo: string | null; data_compra?: string | null }[] = (await env.DB.prepare("SELECT id, cartao_id, valor_parcela, valor_primeira, parcelas, inicio, externo, data_compra FROM parcelamentos WHERE inicio IS NOT NULL").all<any>()).results;
+      // Parcelamento já lançado sem a data da compra: pega a data que o banco manda junto com qualquer parcela.
+      const datarParc = (pd: string | undefined, k: { id: number; fechamento: number | null; vencimento: number | null }, nParc: number, valor: number) => {
+        if (!pd || previa) return;
+        const fat = faturaDa(pd.slice(0, 10), k);
+        const alvo = parcs.find((x) => x.id && !x.data_compra && (x.cartao_id === k.id || x.cartao_id === null) && x.parcelas === nParc && (igual(x.valor_parcela, valor) || (x.valor_primeira !== null && igual(x.valor_primeira, valor))) && Math.abs(mesesEntre(x.inicio, fat)) <= 1);
+        if (!alvo) return;
+        alvo.data_compra = pd.slice(0, 10);
+        ajustes.push(env.DB.prepare("UPDATE parcelamentos SET data_compra = ? WHERE id = ? AND data_compra IS NULL").bind(alvo.data_compra, alvo.id));
+      };
       const vistos = new Set<string>();
       for (const conta of credito) {
         const k = cartaoDa(conta.name || "");
@@ -297,17 +321,17 @@ export async function sincronizar(env: PluggyEnv, op: Opcoes & { faturas?: (mes:
             const mp = tx.description.match(/PARC ?(\d+) ?\/ ?(\d+)/i);
             const nParc = cm?.totalInstallments ?? (mp ? Number(mp[2]) : 1), numParc = cm?.installmentNumber ?? (mp ? Number(mp[1]) : 1);
             if (apagados.has(tx.id)) c = { acao: "ignorar", motivo: "você apagou" };
-            else if (nParc > 1 && numParc !== 1) c = { acao: "ignorar", motivo: "parcela (fica em Parcelamentos)" };
+            else if (nParc > 1 && numParc !== 1) { c = { acao: "ignorar", motivo: "parcela (fica em Parcelamentos)" }; datarParc(cm?.purchaseDate, k, nParc, valor); }
             else if (nParc > 1) {
               // Compra parcelada nova: vira um parcelamento (se você ainda não lançou), com a 1ª parcela na fatura certa.
               const fat = faturaDa(data, k);
               const ja = parcs.some((p) => p.externo === tx.id || ((p.cartao_id === k.id || p.cartao_id === null) && p.parcelas === nParc && (igual(p.valor_parcela, valor) || (p.valor_primeira !== null && igual(p.valor_primeira, valor))) && Math.abs(mesesEntre(p.inicio, fat)) <= 1));
-              if (ja) c = { acao: "ignorar", motivo: "parcelamento já lançado" };
+              if (ja) { c = { acao: "ignorar", motivo: "parcelamento já lançado" }; datarParc(cm?.purchaseDate, k, nParc, valor); }
               else { c = { acao: "parcelar", cartao: k.nome, descricao: desc, parcelas: nParc, inicio: fat }; parcs.push({ cartao_id: k.id, valor_parcela: valor, valor_primeira: null, parcelas: nParc, inicio: fat, externo: tx.id }); }
             }
-            else if (custos.some((x) => x.cartao_id === k.id && Math.abs(x.valor - valor) < 0.02 && (!x.inicio || x.inicio <= mes) && (!x.fim || x.fim >= mes))) c = { acao: "ignorar", motivo: "assinatura já cadastrada no cartão" };
+            else if (custos.some((x) => x.cartao_id === k.id && Math.abs(x.valor - valor) < 0.02 && noMesCartao(x, mes))) c = { acao: "ignorar", motivo: "assinatura já cadastrada no cartão" };
             // Mesmo nome de uma conta fixa do mês (ex.: StreamYard), mesmo que em outro cartão ou com outro valor: já está nas contas.
-            else if (custos.some((x) => { const w = x.item.toUpperCase().normalize("NFD").replace(/[^A-Z0-9 ]/g, "").split(/\s+/).find((p) => p.length >= 5); return !!w && tx.description.toUpperCase().includes(w) && (!x.inicio || x.inicio <= mes) && (!x.fim || x.fim >= mes); })) c = { acao: "ignorar", motivo: "já está nas contas fixas" };
+            else if (custos.some((x) => { const w = x.item.toUpperCase().normalize("NFD").replace(/[^A-Z0-9 ]/g, "").split(/\s+/).find((p) => p.length >= 5); return !!w && tx.description.toUpperCase().includes(w) && noMesCartao(x, mes); })) c = { acao: "ignorar", motivo: "já está nas contas fixas" };
             else {
               // 1º: no mesmo cartão (até 5 dias de diferença). 2º: lançado à mão sem cartão ou em outro cartão (até 3 dias).
               // Lançado agora nesta mesma leitura (o banco às vezes manda a compra duas vezes: pendente e confirmada): só no mesmo dia ou no seguinte.
@@ -315,10 +339,12 @@ export async function sincronizar(env: PluggyEnv, op: Opcoes & { faturas?: (mes:
               const melhor = (ok: (x: (typeof manCart)[number]) => boolean) => { let bi = -1, bn = -Infinity; manCart.forEach((x, j) => { if (!ok(x)) return; const n = (x.externo === tx.id ? 100 : 0) + parecido(x.descricao || "", tx.description) * 2 - dias(x.data, data) / 3; if (n > bn) { bn = n; bi = j; } }); return bi; };
               let i = melhor((x) => x.externo === tx.id || (x.cartao_id === k.id && igual(x.valor, valor) && dias(x.data, data) <= (x.novo ? 1 : 5)));
               if (i < 0) i = melhor((x) => !x.externo && x.cartao_id !== k.id && igual(x.valor, valor) && dias(x.data, data) <= 3);
-              if (i >= 0) { if (!manCart[i].novo) manCart.splice(i, 1); c = { acao: "ignorar", motivo: "já lançada" }; }
+              if (i >= 0) { // Fica marcada: se o banco mandar a mesma compra de novo (pendente e depois confirmada), não duplica.
+                if (!manCart[i].novo) manCart[i] = { data, valor, cartao_id: k.id, externo: null, descricao: tx.description, novo: true };
+                c = { acao: "ignorar", motivo: "já lançada" }; }
               else { c = { acao: "cartao", cartao: k.nome, descricao: desc }; manCart.push({ data, valor, cartao_id: k.id, externo: null, descricao: tx.description, novo: true }); }
             }
-            if (previa) { previa.push({ data, lanc: tx.date.slice(0, 10), valor, original: tx.description, ...c }); continue; }
+            if (previa) { previa.push({ data, lanc: tx.date.slice(0, 10), valor, original: tx.description, cartao: k.nome, ...c }); continue; }
             if (c.acao === "parcelar") {
               const catP = catDe(desc);
               stmts.push(env.DB.prepare("INSERT INTO parcelamentos (descricao, valor_parcela, parcelas, inicio, categoria, cartao_id, data_compra, externo, revisar) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)").bind(desc, valor, c.parcelas, c.inicio, catP, k.id, data, tx.id));
@@ -394,6 +420,8 @@ export async function sincronizar(env: PluggyEnv, op: Opcoes & { faturas?: (mes:
       }));
       await env.DB.prepare("INSERT OR REPLACE INTO config (chave, valor) VALUES ('pluggy_itens', ?)").bind(JSON.stringify(estado)).run().catch(() => null);
     }
+    // Correções (data da compra de parcelamentos) não contam como lançamento novo.
+    for (let i = 0; i < ajustes.length; i += 50) await env.DB.batch(ajustes.slice(i, i + 50));
     for (let i = 0; i < stmts.length; i += 50) {
       const res = await env.DB.batch(stmts.slice(i, i + 50));
       novos += res.reduce((t, x) => t + (x.meta.changes || 0), 0);
