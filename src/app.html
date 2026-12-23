@@ -1744,20 +1744,22 @@ label.f { display: grid; gap: 6px; font-size: 13px; color: var(--muted); font-we
     const semOrc = d.orcamento.filter((x) => !x.orcado && x.realizado).reduce((t, x) => t + x.realizado, 0);
     $('#orc-todas').textContent = orcTodas ? 'Pronto' : 'Editar';
     // Como na planilha: entrou − reserva = o que distribuir; cada categoria mostra limite, gasto e quanto resta.
-    const resPrev = d.reserva.previsto || 0;
+    // Se o que passou dos limites saiu da reserva, mostra a reserva já ajustada (o mesmo número do quadro Reserva).
+    const cortou = d.ajuste.daReserva > 0.004 ? d.ajuste.daReserva : 0;
+    const resPrev = cortou ? d.ajuste.reservaAjustada : d.reserva.previsto || 0;
     const paraDist = Math.round((d.caixa.entrou - resPrev) * 100) / 100;
     const deSobra = d.ajuste.deSobra || 0;
-    const dist = Math.round((paraDist - tOrc - deSobra) * 100) / 100;
+    const dist = Math.round((paraDist - tOrc - deSobra - cortou) * 100) / 100;
     const linhaR = (a, b, forte) => `<div class="orc-l${forte ? ' forte' : ''}"><span>${a}</span><b>${b}</b></div>`;
     const avisoDist = !tOrc || !d.caixa.entrou || Math.abs(dist) < 0.01 ? ''
       : dist > 0 ? `<div class="aj-aviso"><b>Falta distribuir ${brl.format(dist)}</b> entre as categorias.</div>`
       : `<div class="aj-aviso"><b class="neg">Os limites passam ${brl.format(-dist)} do que tem para distribuir.</b> Diminua alguma categoria.</div>`;
     const resta = tOrc - tReal;
     $('#orc-tot').innerHTML = tOrc
-      ? linhaR('Entrou', brl.format(d.caixa.entrou)) + linhaR('− Reserva prevista', brl.format(resPrev)) + linhaR('Para distribuir', brl.format(paraDist), true) + linhaR('Distribuído nas categorias', brl.format(tOrc)) + avisoDist
+      ? linhaR('Entrou', brl.format(d.caixa.entrou)) + linhaR(cortou ? '− Reserva (já ajustada)' : '− Reserva prevista', brl.format(resPrev)) + linhaR('Para distribuir', brl.format(paraDist), true) + linhaR('Distribuído nas categorias', brl.format(tOrc)) + avisoDist
         + `<div class="orc-l forte orc-pode"><span>Pode gastar</span><b class="${d.reserva.livre < 0 ? 'neg' : ''}">${brl.format(d.reserva.livre)}</b></div>`
         + `<small class="orc-nota">o que ainda resta nos limites${Math.abs(resta - d.reserva.livre) > 0.01 && resta > d.reserva.livre ? ', até o dinheiro que sobra depois da reserva' : ''}${semOrc ? ` · + ${brl.format(semOrc)} em categorias sem limite` : ''}</small>`
-        + (d.ajuste.estouro ? `<div class="aj-aviso">Passou do limite: <b>${brl.format(d.ajuste.estouro)}</b>${semOrc ? ` (${brl.format(semOrc)} em categoria sem limite)` : ''}. ${[d.ajuste.deCategorias ? `${brl.format(d.ajuste.deCategorias)} saiu da sobra das outras categorias` : '', deSobra ? `${brl.format(deSobra)} saiu do dinheiro que estava sem categoria` : '', d.ajuste.daReserva ? `${brl.format(d.ajuste.daReserva)} sai da reserva` : ''].filter(Boolean).join(' e ')}. Os limites abaixo já estão ajustados.</div>` : '')
+        + (d.ajuste.estouro ? `<div class="aj-aviso">Passou do limite: <b>${brl.format(d.ajuste.estouro)}</b>${semOrc ? ` (${brl.format(semOrc)} em categoria sem limite)` : ''}. ${[d.ajuste.deCategorias ? `${brl.format(d.ajuste.deCategorias)} saiu da sobra das outras categorias` : '', deSobra ? `${brl.format(deSobra)} saiu do dinheiro que estava sem categoria` : '', d.ajuste.daReserva ? `${brl.format(d.ajuste.daReserva)} saiu da reserva, que era ${brl.format(d.reserva.previsto)} e ficou em ${brl.format(d.ajuste.reservaAjustada)}` : ''].filter(Boolean).join(' e ')}. Os limites abaixo já estão ajustados.</div>` : '')
       : 'Ainda não tem orçamento. Toque em "Editar" e escreva quanto pode gastar em cada categoria.';
     $('#orc-lista').innerHTML = (tOrc && !orcTodas ? `<div class="orc-cab"><span>Categoria</span><span>Resta</span></div>` : '') + linhas.map((x) => {
       const k = catDe(x.categoria);
